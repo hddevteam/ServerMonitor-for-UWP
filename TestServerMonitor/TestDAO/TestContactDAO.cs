@@ -40,18 +40,21 @@ namespace TestServerMonitor.TestDAO
                 {
                     Contact_name = "Tom",
                     Contact_email = "1@qq.com",
+                    SiteId = 1,
                 },
 
                 new ContactModel
                 {
                     Contact_name = "Rain",
                     Contact_email = "2@qq.com",
+                    SiteId = 2,
                 },
 
                 new ContactModel
                 {
                     Contact_name = "Jerry",
                     Contact_email = "3@qq.com",
+                    SiteId = 3,
                 }
             };  
         }
@@ -92,13 +95,17 @@ namespace TestServerMonitor.TestDAO
         [TestMethod]
         public void TestUpdateContact()
         {
-            ContactModel contact = new ContactModel();
-            contact.Contact_name = "Tom";
-            contact.Contact_email = "2@qq.com";
-
             int result = -1;
-            result = contactDAO.UpdateContact(contact);
 
+            contactDAO.InsertOneContact(lc[2]);
+            lc[2].Contact_email = "111@qq.com";
+            result = contactDAO.UpdateContact(lc[2]);
+            Assert.AreNotEqual(-1, result);
+            Assert.AreEqual("111@qq.com", contactDAO.GetContactBySiteId(3)[0].Contact_email);
+
+
+            int contactID = contactDAO.GetContactBySiteId(3)[0].Id;
+            result = contactDAO.DeleteOneContact(contactID);
             Assert.AreNotEqual(-1, result);
         }
 
@@ -109,10 +116,11 @@ namespace TestServerMonitor.TestDAO
         [TestMethod]
         public void TestGetContactBySiteId()
         {
-            int siteID = 0;
+            int siteID = 1;
             List<ContactModel> contactList = contactDAO.GetContactBySiteId(siteID);
 
             Assert.IsNotNull(contactList);
+            Assert.AreEqual("1@qq.com", contactList[0].Contact_email);
         }
 
         /// <summary>
@@ -122,7 +130,7 @@ namespace TestServerMonitor.TestDAO
         [TestMethod]
         public void TestGetAllContact()
         {
-            Assert.IsNotNull(contactDAO.GetAllContact());
+            Assert.AreEqual(0, contactDAO.GetAllContact().Count());
         }
     }
 }
