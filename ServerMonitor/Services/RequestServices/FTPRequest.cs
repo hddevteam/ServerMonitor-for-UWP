@@ -14,7 +14,7 @@ namespace ServerMonitor.Services.RequestServices
      * 
      * 没有做成单例模式的是因为考虑到有场景会需要多个request对象
      */
-    public class FTPRequest : BasicRequest,IRequest
+    public class FTPRequest : BasicRequest
     {
         // 继承的属性：CreateTime TimeCost OverTime Status Others ErrorException               
         /// <summary>
@@ -89,7 +89,7 @@ namespace ServerMonitor.Services.RequestServices
         /// 对指定的IPAddress发起登入请求
         /// </summary>
         /// <returns>true:成功|false:失败</returns>
-        public async Task<bool> MakeRequest()
+        public override async Task<bool> MakeRequest()
         {
             // 定义用于存放ftp指令的byte数组
             byte[] PASSBytes = null;

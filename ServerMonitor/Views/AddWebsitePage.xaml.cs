@@ -1,11 +1,14 @@
-﻿using ServerMonitor.ViewModels;
+﻿using ServerMonitor.Services.RequestServices;
+using ServerMonitor.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
 using Windows.Foundation;
 using Windows.Foundation.Collections;
+using Windows.UI.Popups;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Controls.Primitives;
@@ -34,6 +37,37 @@ namespace ServerMonitor.Views
         {
             model = this.ViewModel as AddWebsitePageViewModel;
             model.OnLoaded(contactList, this.RightFrame1);
+        }
+        private void TestSiteConnection(object sender, RoutedEventArgs e)
+        {
+            switch (model.ProtocolType)
+            {
+                case 0:
+                    CheckHttpRequestAsync();
+                    break;
+                case 1:
+                    CheckHttpRequestAsync();
+                    break;
+                default:
+                    break;
+            }
+        }
+        private async void CheckHttpRequestAsync()
+        {
+            HTTPRequest request = HTTPRequest.Instance;
+            request.Status = null;
+            request.Uri = ProtocolType.SelectionBoxItem.ToString() + model.SiteAddress;
+            Task<bool> result = request.MakeRequest();
+            await result;
+            bool test = result.Result;
+            if (request.Status != null)
+            {
+                new MessageDialog(request.Status + "\t耗时" + request.TimeCost).ShowAsync();
+            }
+            else
+            {
+                new MessageDialog("域名错误").ShowAsync();
+            }
         }
     }
 }

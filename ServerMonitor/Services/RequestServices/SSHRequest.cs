@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace ServerMonitor.Services.RequestServices
 {
-    public class SSHRequest : BasicRequest,IRequest
+    public class SSHRequest : BasicRequest
     {
         /// <summary>
         /// Ssh端口
@@ -43,7 +43,7 @@ namespace ServerMonitor.Services.RequestServices
             }
         }
         
-        public async Task<bool> MakeRequest()
+        public override async Task<bool> MakeRequest()
         {
             await Task.CompletedTask;
             // 赋值生成请求的时间

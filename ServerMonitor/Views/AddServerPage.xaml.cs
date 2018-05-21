@@ -1,11 +1,14 @@
-﻿using ServerMonitor.ViewModels;
+﻿using ServerMonitor.Services.RequestServices;
+using ServerMonitor.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
 using Windows.Foundation;
 using Windows.Foundation.Collections;
+using Windows.UI.Popups;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Controls.Primitives;
@@ -34,7 +37,26 @@ namespace ServerMonitor.Views
             model = this.ViewModel as AddServerPageViewModel;
             model.OnLoaded(contactList, this.RightFrame1);
         }
+        private void TestServerConnection(object sender, RoutedEventArgs e)
+        {
+            switch (model.ProtocolType)
+            {
+                case 0://ICMP
 
+                    break;
+                case 1://Socket
+                    SocketRequest socketRequest = new SocketRequest();
+                    socketRequest.TargetEndPoint =new System.Net.IPEndPoint(model.SiteAddress,model.Port)
+                    break;
 
+            }
+        }
+        private async void sendRequest(BasicRequest request,string uri)
+        {
+            Task<bool>resultTask= request.MakeRequest();
+            await resultTask;
+            bool result = resultTask.Result;
+            new MessageDialog(request.Status + "\t耗时" + request.TimeCost).ShowAsync();
+        }
     }
 }

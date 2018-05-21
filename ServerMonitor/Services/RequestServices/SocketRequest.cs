@@ -11,7 +11,7 @@ using Windows.Networking.Sockets;
 
 namespace ServerMonitor.Services.RequestServices
 {
-    public class SocketRequest : BasicRequest, IRequest
+    public class SocketRequest : BasicRequest
     {
         // 继承的属性：CreateTime TimeCost OverTime Status Others ErrorException
         private IPEndPoint targetEndPoint;
@@ -22,7 +22,7 @@ namespace ServerMonitor.Services.RequestServices
         public IPEndPoint TargetEndPoint { get => targetEndPoint; set => targetEndPoint = value; }
         public string ProtocolInfo { get => protocolInfo;}
 
-        public async Task<bool> MakeRequest()
+        public override async Task<bool> MakeRequest()
         {
             CreateTime = DateTime.Now;
             // 用来记录请求耗时

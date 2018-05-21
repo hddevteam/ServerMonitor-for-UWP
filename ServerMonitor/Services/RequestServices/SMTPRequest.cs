@@ -9,7 +9,7 @@ using Windows.UI.Xaml;
 
 namespace ServerMonitor.Services.RequestServices
 {
-    public class SMTPRequest : BasicRequest,IRequest
+    public class SMTPRequest : BasicRequest
     {
         Encoding ASCII = Encoding.ASCII;  //用来转码
         Byte[] ByteCommand;  //待发送命令
@@ -46,7 +46,7 @@ namespace ServerMonitor.Services.RequestServices
         /// SMTP请求
         /// </summary>
         /// <returns>是否请求成功</returns>
-        public async Task<bool> MakeRequest()
+        public override async Task<bool> MakeRequest()
         {
             CreateTime = DateTime.Now;// 赋值生成请求的时间
             try

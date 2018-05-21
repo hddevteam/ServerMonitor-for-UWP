@@ -1,8 +1,9 @@
 ﻿using System;
+using System.Threading.Tasks;
 
 namespace ServerMonitor.Services.RequestServices
 {
-    public abstract class BasicRequest
+    public abstract class BasicRequest:IRequest
     {
         /// <summary>
         /// 请求创建的时间
@@ -35,6 +36,7 @@ namespace ServerMonitor.Services.RequestServices
         public string Status { get => status; set => status = value; }
         public string Others { get => others; set => others = value; }
         public Exception ErrorException { get => errorException; set => errorException = value; }
-        
+
+        public abstract Task<bool> MakeRequest();
     }
 }

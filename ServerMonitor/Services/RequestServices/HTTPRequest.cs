@@ -11,7 +11,7 @@ namespace ServerMonitor.Services.RequestServices
      * Http 请求模块
      * 使用了单例模式 -- 完全延迟加载
      */
-    public class HTTPRequest : BasicRequest, IRequest
+    public class HTTPRequest : BasicRequest
     {
         // 继承的属性：CreateTime TimeCost OverTime Status Others ErrorException  
         /// <summary>
@@ -122,7 +122,7 @@ namespace ServerMonitor.Services.RequestServices
         /// http请求方法
         /// </summary>
         /// <returns></returns>
-        public async Task<bool> MakeRequest()
+        public override async Task<bool> MakeRequest()
         {
             bool result = false;
             switch (httpOrhttps)

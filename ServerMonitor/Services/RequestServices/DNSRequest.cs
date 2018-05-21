@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace ServerMonitor.Services.RequestServices
 {
-    public class DNSRequest : BasicRequest,IRequest
+    public class DNSRequest : BasicRequest
     {
         // 继承的属性：CreateTime TimeCost OverTime Status Others ErrorException
         /// <summary>
@@ -66,7 +66,7 @@ namespace ServerMonitor.Services.RequestServices
         /// Dns请求
         /// </summary>
         /// <returns></returns>
-        public async Task<bool> MakeRequest()
+        public override async Task<bool> MakeRequest()
         {
             // 对输入的参数进行有效性校验
             if (null == dnsServer|| string.IsNullOrEmpty(DomainName))
