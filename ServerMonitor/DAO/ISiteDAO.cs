@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace ServerMonitor.SiteDb
 {
-    public interface SiteDAO
+    public interface ISiteDAO
     {
         /// <summary>
         /// 返回所有的站点
@@ -57,5 +57,6 @@ namespace ServerMonitor.SiteDb
         /// <param name="param"></param>
         /// <returns></returns>
         List<SiteModel> DBExcuteSiteCommand(string command, object[] param);
+        int SetAllSiteStatus(int statusCode);
     }
 }

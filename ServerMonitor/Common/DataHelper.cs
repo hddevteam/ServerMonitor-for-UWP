@@ -1,11 +1,15 @@
 ﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using ServerMonitor.Services.RequestServices;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-
+/// <summary>
+/// last modification by wzp on 2018/5/26
+/// icmp数据解析helper
+/// </summary>
 namespace ServerMonitor.Controls
 {
     class DataHelper
@@ -141,6 +145,70 @@ namespace ServerMonitor.Controls
             string status = js["StatusCode"].ToString();
             return status;
         }
-        
+        /// <summary>
+        /// 用于对icmp请求后获取的对象属性进分析，对5条信息 整合成为一条信息
+        /// </summary>
+        /// <param name="request"></param>
+        /// <returns></returns>
+        public static RequestObj GetProperty(ICMPRequest request)
+        {
+            int timecost;//提供时间计算变量
+            List<RequestObj> datas = new List<RequestObj>();
+            datas = request.Requests;
+            RequestObj obj = new RequestObj
+            {
+                TimeCost = 0
+            };
+            int count = datas.Count();
+            for (int i = 0; i < count; i++)
+            {
+                if (obj.Color != null)
+                {
+                    if (obj.Color.Equals("2"))
+                    {
+                        obj.Color = "2";
+                        obj.Status = "1002";
+                    }
+                    else if (obj.Color.Equals("0"))
+                    {
+                        obj.Color = "0";
+                        obj.Status = "1001";
+                    }
+                    else if (obj.Color.Equals("1"))
+                    {
+                        obj.Color = "1";
+                        obj.Status = "1000";
+                    }
+                    else
+                    {
+                        obj.Color = "-1";
+                        obj.Status = "1002";
+                    } 
+                }
+                else
+                {
+                    obj.Color = datas[i].Color;
+                    switch (datas[i].Color)
+                    {
+                        case "0":
+                            obj.Status = "1001";
+                            break;
+                        case "1":
+                            obj.Status = "1000";
+                            break;
+                        case "-1":
+                            obj.Status = "1002";
+                            break;
+                        case "2":
+                            obj.Status = "1002";
+                            break;
+                    }
+                }
+                timecost = (obj.TimeCost * i + datas[i].TimeCost) / (i + 1);
+                obj.TimeCost = short.Parse(timecost.ToString());//计算消耗平均时间  防止short溢出 故使用int进行计算
+            }
+            return obj;
+            
+        }
     }
 }

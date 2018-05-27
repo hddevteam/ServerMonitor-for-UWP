@@ -17,6 +17,7 @@ using ServerMonitor.Views;
 using Template10.Services.NavigationService;
 using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Shapes;
+using ServerMonitor.DAO;
 
 namespace ServerMonitor.ViewModels
 {
@@ -51,6 +52,10 @@ namespace ServerMonitor.ViewModels
         //编辑，新建绑定站点
         public ServerItem RightServer { get => rightServer; set => rightServer = value; }
         private ServerItem rightServer = new ServerItem();
+
+        //站点绑定的联系人
+        private ObservableCollection<ContactModel> bindingContact = new ObservableCollection<ContactModel>();
+        public ObservableCollection<ContactModel> BindingContact { get => bindingContact; set => bindingContact = value; }
 
         private string openOrClose;//新建/编辑
         public string OpenOrClose
@@ -112,13 +117,13 @@ namespace ServerMonitor.ViewModels
             }
             if (null != ServerContext)
             {
-                if(ServerContext.Site_status.Equals("Open"))
+                if(ServerContext.Site_status.Equals("Enable"))
                 {
-                    OpenOrClose = "Close";
+                    OpenOrClose = "Disable";
                 }
                 else
                 {
-                    OpenOrClose = "Open";
+                    OpenOrClose = "Enable";
                 }
                 return true;
             }
@@ -142,14 +147,21 @@ namespace ServerMonitor.ViewModels
 
             if (null != ServerContext)
             {
-                if (ServerContext.Site_status.Equals("Open"))
+                if (ServerContext.Site_status.Equals("Enable"))
                 {
-                    OpenOrClose = "Close";
+                    OpenOrClose = "Disable";
                 }
                 else
                 {
-                    OpenOrClose = "Open";
+                    OpenOrClose = "Enable";
                 }
+            }
+
+            BindingContact.Clear();
+            var list = (new ContactDAOImpl()).GetContactModelsBySiteId(ServerContext.Site_id);
+            foreach (var item in list)
+            {
+                BindingContact.Add(item);
             }
         }
         
@@ -157,25 +169,12 @@ namespace ServerMonitor.ViewModels
         //add server点击事件
         public void Add_Server(object sender, RoutedEventArgs e)
         {
-            //ShowAddServerPage();
             NavigationService.Navigate(typeof(Views.AddServerPage), "2,-1"); //1MainPage, 2 AllServer; -1没有id是新建site
-            //AddServerPage.ShowWindow();
-        }
-        private void ShowAddServerPage()
-        {
-            //var msgPopup = new AddServerPage();
-            //AddServerPage.ShowWindow();
         }
         //add website点击事件
         public void Add_Website(object sender, RoutedEventArgs e)
         {
-            ShowAddWebsitePage();
-            //AddWebsitePage.ShowWindow();
-        }
-        private void ShowAddWebsitePage()
-        {
-            var msgPopup = new AddWebsitePage();
-            AddWebsitePage.ShowWindow();
+            NavigationService.Navigate(typeof(Views.AddWebsitePage), "2,-1"); //1MainPage, 2 AllServer; -1没有id是新建site
         }
 
 
@@ -191,15 +190,10 @@ namespace ServerMonitor.ViewModels
             if (site.Is_server)
             {
                 NavigationService.Navigate(typeof(Views.AddServerPage), "2,"+ ServerContext.Site_id); //1MainPage, 2 AllServer; -1没有id是新建site
-                //var msgPoput = new AddServerPage(ServerContext.Site_id.ToString());
-                ////msgPoput.ShowWindow();
-                //AddServerPage.ShowWindow();
             }
             else
             {
-                var msgPoput = new AddWebsitePage(ServerContext.Site_id.ToString());
-                //msgPoput.ShowWindow();
-                AddWebsitePage.ShowWindow();
+                NavigationService.Navigate(typeof(Views.AddWebsitePage), "2," + ServerContext.Site_id); //1MainPage, 2 AllServer; -1没有id是新建site
             }
             rightFrame1.Visibility = Visibility.Collapsed;
         }
@@ -254,11 +248,11 @@ namespace ServerMonitor.ViewModels
             {
                 if (q[i].Is_Monitor)
                 {
-                    site_status = "Open";
+                    site_status = "Enable";
                 }
                 else
                 {
-                    site_status = "Close";
+                    site_status = "Disable";
                 }
 
                 if (q[i].Is_server)
@@ -303,14 +297,14 @@ namespace ServerMonitor.ViewModels
             {
                 q = (from t in sites
                      where t.Is_Monitor == true
-                     where t.Last_request_result == 1
+                     where t.Is_success == 1
                      select t).ToList();
             }
             else
             {
                 q = (from t in sites
                      where t.Is_Monitor == true
-                     where t.Last_request_result != 1
+                     where t.Is_success != 1
                      select t).ToList();
             }
             switch (order)  //1:id As 2:id De 3:Al As 4:Al De

@@ -1,6 +1,8 @@
-﻿using ServerMonitor.Controls;
+﻿using Newtonsoft.Json.Linq;
+using ServerMonitor.Controls;
 using ServerMonitor.DAOImpl;
 using ServerMonitor.Models;
+using ServerMonitor.SiteDb;
 using SQLite.Net;
 using SQLite.Net.Platform.WinRT;
 using System;
@@ -9,16 +11,17 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using Windows.Storage;
 
 namespace ServerMonitor.SiteDb
 {
-    public class DbInitImpl : DBInit
+    public class DataBaseControlImpl : DBInit
     {
         /// <summary>
         /// 持有SiteDAO对象实现对Site的操作
         /// </summary>
-        private SiteDAO siteDao;
+        private ISiteDAO siteDao;
         /// <summary>
         /// 数据库名称
         /// </summary>
@@ -30,7 +33,7 @@ namespace ServerMonitor.SiteDb
         /// <summary>
         /// 延迟加载对象
         /// </summary>
-        private DbInitImpl Instance {
+        public static DataBaseControlImpl Instance {
             get {
                 return Nested.instance;
             }
@@ -41,7 +44,11 @@ namespace ServerMonitor.SiteDb
         /// </summary>
         public static string DBPath { get => dBPath; }
 
-        private DbInitImpl() { }
+        static DataBaseControlImpl(){}
+
+        private DataBaseControlImpl() {
+
+        }
 
         /// <summary>
         /// 初始化数据库
@@ -61,7 +68,7 @@ namespace ServerMonitor.SiteDb
                     conn.CreateTable<LogModel>();
                     conn.CreateTable<ErrorLogModel>();
                     conn.CreateTable<ContactModel>();
-                    conn.CreateTable<ContactSiteModel>();
+                    conn.CreateTable<SiteContactModel>();
                     List<SiteModel> l_site = new List<SiteModel>
                     {
                         // 插入默认的五条数据
@@ -75,12 +82,12 @@ namespace ServerMonitor.SiteDb
                             Monitor_interval = 5,
                             Is_Monitor = false,
                             Status_code = "200",
-                            Request_interval = 25383,
+                            Request_TimeCost = 25383,
                             Create_time = DateTime.Now,
                             Update_time = DateTime.Now,
                             Is_pre_check = false,
                             Request_succeed_code = "200",
-                            Last_request_result = 0
+                            Is_success = 0
                         },
                         new SiteModel()
                         {
@@ -92,12 +99,12 @@ namespace ServerMonitor.SiteDb
                             Monitor_interval = 5,
                             Is_Monitor = true,
                             Status_code = "200",
-                            Request_interval = 11851,
+                            Request_TimeCost = 11851,
                             Create_time = DateTime.Now,
                             Update_time = DateTime.Now,
                             Is_pre_check = false,
                             Request_succeed_code = "200",
-                            Last_request_result = 1
+                            Is_success = 1
                         },
                         new SiteModel()
                         {
@@ -109,12 +116,12 @@ namespace ServerMonitor.SiteDb
                             Monitor_interval = 5,
                             Is_Monitor = false,
                             Status_code = "200",
-                            Request_interval = 287,
+                            Request_TimeCost = 287,
                             Create_time = DateTime.Now,
                             Update_time = DateTime.Now,
                             Is_pre_check = false,
                             Request_succeed_code = "200",
-                            Last_request_result = -1
+                            Is_success = -1
                         },
                         new SiteModel()
                         {
@@ -126,12 +133,13 @@ namespace ServerMonitor.SiteDb
                             Monitor_interval = 5,
                             Is_Monitor = true,
                             Status_code = "1000/0",
-                            Request_interval = 11,
+                            Request_TimeCost = 11,
                             Create_time = DateTime.Now,
                             Update_time = DateTime.Now,
                             Is_pre_check = true,
                             Request_succeed_code = "1000",
-                            Last_request_result = 2
+                            Is_success = 2,
+                            Protocol_content =JObject.Parse("{'recordType':'A','lookup':'localhost','expectedResults':'127.0.0.1'}").ToString()
                         },
                         new SiteModel()
                         {
@@ -143,12 +151,12 @@ namespace ServerMonitor.SiteDb
                             Monitor_interval = 5,
                             Is_Monitor = false,
                             Status_code = "1000/0",
-                            Request_interval = 25383,
+                            Request_TimeCost = 25383,
                             Create_time = DateTime.Now,
                             Update_time = DateTime.Now,
                             Is_pre_check = false,
                             Request_succeed_code = "1000",
-                            Last_request_result = 2
+                            Is_success = 2                           
                         }
                     };
                     //for (int i = 0; i < 30; i++)
@@ -162,46 +170,46 @@ namespace ServerMonitor.SiteDb
                         {
                             Site_id = 1,
                             Status_code = "200",
-                            Request_time = 30,
-                            Create_time = DateTime.Now.AddDays(-2),
+                            TimeCost = 30,
+                            Create_Time = DateTime.Now.AddDays(-2),
                             Is_error = false,
-                            Log_record = null
+                            Log_Record = null
                         },
                         new LogModel()
                         {
                             Site_id = 2,
                             Status_code = "200",
-                            Request_time = 20,
-                            Create_time = DateTime.Now,
+                            TimeCost = 20,
+                            Create_Time = DateTime.Now,
                             Is_error = false,
-                            Log_record = null
+                            Log_Record = null
                         },
                         new LogModel()
                         {
                             Site_id = 3,
                             Status_code = "1000",
-                            Request_time = 40,
-                            Create_time = DateTime.Now.AddDays(-5),
+                            TimeCost = 40,
+                            Create_Time = DateTime.Now.AddDays(-5),
                             Is_error = false,
-                            Log_record = null
+                            Log_Record = null
                         },
                         new LogModel()
                         {
                             Site_id = 4,
                             Status_code = "1000",
-                            Request_time = 30,
-                            Create_time = DateTime.Now.AddDays(-3),
+                            TimeCost = 30,
+                            Create_Time = DateTime.Now.AddDays(-3),
                             Is_error = false,
-                            Log_record = null
+                            Log_Record = null
                         },
                         new LogModel()
                         {
                             Site_id = 5,
                             Status_code = "1000",
-                            Request_time = 10,
-                            Create_time = DateTime.Now.AddDays(-6),
+                            TimeCost = 10,
+                            Create_Time = DateTime.Now.AddDays(-6),
                             Is_error = false,
-                            Log_record = null
+                            Log_Record = null
                         }
                     };
                     DBHelper.InsertListLog(l_log);
@@ -227,14 +235,13 @@ namespace ServerMonitor.SiteDb
             else
             {
                 DbFileName = Filename;
-                dBPath = Path.Combine(ApplicationData.Current.LocalFolder.Path, DbFileName);
+                dBPath = Path.Combine(ApplicationData.Current.LocalFolder.Path, Filename);
             }
         }
 
         class Nested {
             static Nested(){}
-            internal static readonly DbInitImpl instance = new DbInitImpl();
-            
+            internal static readonly DataBaseControlImpl instance = new DataBaseControlImpl();           
         }
     }
 }

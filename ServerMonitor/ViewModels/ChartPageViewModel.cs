@@ -3,48 +3,49 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using Template10.Mvvm;
-using System.Threading;
 using Windows.UI.Xaml;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using ServerMonitor.Models;
 using GalaSoft.MvvmLight;
 using ServerMonitor.Controls;
 using Windows.UI.Xaml.Media;
-using System.Diagnostics;
-using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Navigation;
-using ServerMonitor.Views;
-using Windows.UI.Xaml.Data;
-using System.Globalization;
-using Telerik.UI.Xaml.Controls.Chart;
-using Windows.UI;
-using Windows.ApplicationModel.Core;
-using Windows.UI.Core;
-using Windows.UI.ViewManagement;
-using GalaSoft.MvvmLight.Threading;
 using Telerik.Charting;
-
+using Telerik.UI.Xaml.Controls.Chart;
+using GalaSoft.MvvmLight.Threading;
+using ServerMonitor.ViewModels.BLL;
+using Windows.UI.Xaml.Data;
+using ServerMonitor.SiteDb;
+using ServerMonitor.LogDb;
+using System.ComponentModel;
+using System.Diagnostics;
+/// <summary>
+/// 创建：fjl  创建时间：2018/05/26 
+/// </summary>
 namespace ServerMonitor.ViewModels
 {
     /// <summary>
-    /// Created by fjl
+    /// 创建：fjl  创建时间：2018/05/26 
+    /// 图表界面的数据上下文
     /// </summary>
     public class ChartPageViewModel : Template10.Mvvm.ViewModelBase
     {
         #region 变量
-        public ChartPalette DefaultPalette
-        {
-            get
-            {
-                return ChartPalettes.DefaultLight;
-            }
-        }
+        //最大选择站点数目
+        const int MAX_NUMBER_OF_SITE = 5;
+        //操作错误返回代码
+        const int ERROR_CODE = 4;
 
-        private SiteRequestCountInfo infos;
+        public IChartUtil ChartDao { get; set; }
+        public ISiteDAO siteDao { get; set; }
+        public ILogDAO logDao { get; set; }
 
-        public SiteRequestCountInfo Infos
+        //为柱状图绑定的站点ID提供显示的站点名
+        public static List<SiteModel> siteModels = new List<SiteModel>();
+
+        private ChartSiteRequestCountInfo infos;
+
+        public ChartSiteRequestCountInfo Infos
         {
             get { return infos; }
             set
@@ -53,8 +54,8 @@ namespace ServerMonitor.ViewModels
                 RaisePropertyChanged(() => Infos);
             }
         }
-        private ObservableCollection<ChartLengend> lengend;
-        public ObservableCollection<ChartLengend> Lengend
+        private ObservableCollection<LineChartLengend> lengend;
+        public ObservableCollection<LineChartLengend> Lengend
         {
             get { return lengend; }
 
@@ -64,7 +65,7 @@ namespace ServerMonitor.ViewModels
         public List<string> RequestResult { get; set; }
         //所选结果类型
         private string type;
-        public string Type
+        public string RequestResultType
         {
             get { return type; }
             set
@@ -72,28 +73,41 @@ namespace ServerMonitor.ViewModels
                 if (value != null && value != type)
                 {
                     type = value;
-                    TypeChanged_Data(type);
-                    RaisePropertyChanged(() => Type);
+                    TypeChanged(type);
+                    RaisePropertyChanged(() => RequestResultType);
                 }
             }
         }
-        //图表1数据序列集合（前台绑定的非此属性，而是可变副本）
-        private ObservableCollection<ObservableCollection<Chart1>> chart1Collection;
-
-        public ObservableCollection<ObservableCollection<Chart1>> Chart1Collection
+        
+        private int pivotIndex;
+        public int PivotIndex
         {
-            get { return chart1Collection; }
-            set { chart1Collection = value; RaisePropertyChanged(() => Chart1Collection); }
+            get { return pivotIndex; }
+            set
+            {
+                if (pivotIndex != value)
+                {
+                    pivotIndex = value;RaisePropertyChanged(() => PivotIndex);
+                }
+            }
+        }
+
+        //线性表数据序列集合（前台绑定的非此属性，而是可变副本）
+        private ObservableCollection<ObservableCollection<LineChartData>> lineChartCollection;
+
+        public ObservableCollection<ObservableCollection<LineChartData>> LineChartCollection
+        {
+            get { return lineChartCollection; }
+            set { lineChartCollection = value; RaisePropertyChanged(() => LineChartCollection); }
         }
         #endregion
 
         //构造函数
         public ChartPageViewModel()
         {
-            RequestResult = new List<string> {"显示全部", "Success", "Error", "OverTime" };
-            Type = "显示全部";
-            Infos = new SiteRequestCountInfo();
-            Chart1Collection = new ObservableCollection<ObservableCollection<Chart1>>();
+            RequestResult = new List<string> {"All", "Success", "Error", "OverTime" };
+            PivotIndex = 0;
+            Infos = new ChartSiteRequestCountInfo();
         }
 
         //跳转到页面触发
@@ -104,436 +118,297 @@ namespace ServerMonitor.ViewModels
             //加载数据库数据
             var log = await LoadDbLogAsync();
             var site = await LoadDbSiteAsync();
-
-            var selectResult = await SelectSitesAsync(site);
-            Infos.Sites =  selectResult.Item2;
+            var selectResult = await ChartDao.AddInfoForSiteAsync(site);
+            Infos.SiteSelected = selectResult.Item2;
             Infos.Logs = log;
-            Infos.SelectSites = selectResult.Item1;
-            
-            //数据库是否有日志记录
-            if (Infos.Logs.Count != 0)
-            {
-                //计算图表数据
-                var getResult= await Task.Run(()=>CacuChartAsync(Infos.Sites,Infos.Logs));
-                foreach (var item in getResult.Item1)
-                {
-                    Chart1Collection.Add(item);
-                }
-                //此处不能直接赋值，图表绑定会有问题??
-                //Chart1Collection = getResult.Item1;
-                CacuBarChart(Infos.Sites, getResult.Item2);
-            }
+            Infos.SiteInfoCompleted = selectResult.Item1;
 
-            await ChartLengendAsync(Infos.Sites);
-            Infos.SelectSites = await SelectSiteInfoAsync(Infos.SelectSites);
-
+            //计算图表数据
+            var getResult = await Task.Run(() => ChartDao.StatisticsSiteRequestResultAsync(Infos.SiteSelected, Infos.Logs));
+            LineChartCollection = getResult.Item1;
+            Infos.BarChart = getResult.Item2;
+            Lengend = await ChartDao.SetLineChartLengendAsync(Infos.SiteSelected);
+            //默认显示全部
+            RequestResultType = "All";
             //图表加载完毕后切换加载状态
             Infos.State3 = Visibility.Collapsed;
             Infos.State1 = Visibility.Visible;
         }
 
         #region 实例化及加载数据库数据
-        //变量初始化
+        /// <summary>
+        /// 变量初始化 创建：fjl
+        /// </summary>
+        /// <returns>返回true</returns>
         public async Task<bool> InitAsync()
         {
-            Lengend = new ObservableCollection<ChartLengend>();
-            Infos.Chart1CollectionCopy = new ObservableCollection<ObservableCollection<Chart1>>();
-            Infos.SelectSites = new ObservableCollection<SelectSite>();
-            Infos.Sites = new List<SiteModel>();
+            Lengend = new ObservableCollection<LineChartLengend>();
+            ChartDao = new ChartUtilImpl();
+            siteDao = new SiteDaoImpl();
+            logDao = new LogDaoImpl();
+            LineChartCollection = new ObservableCollection<ObservableCollection<LineChartData>>();
+            Infos.LineChartCollectionCopy = new ObservableCollection<ObservableCollection<LineChartData>>();
+            Infos.SiteInfoCompleted = new ObservableCollection<AddSiteInfo>();
+            Infos.SiteSelected = new List<SiteModel>();
             Infos.Logs = new List<LogModel>();
             Infos.BarChart = new ObservableCollection<BarChartData>();
-            Infos.GridChart = new ObservableCollection<BarChartData>();
             await Task.CompletedTask;
             return true;
         }
-
-        //加载数据库数据
+        /// <summary>
+        /// 加载数据库站点 创建: fjl
+        /// </summary>
+        /// <returns>返回站点列表</returns>
         public async Task<List<SiteModel>> LoadDbSiteAsync()
         {
-            var sites = DBHelper.GetAllSite();
-
             await Task.CompletedTask;
-            return DBHelper.GetAllSite();
+            siteModels = siteDao.GetAllSite();
+            return siteModels;
         }
+        /// <summary>
+        /// 加载数据库站点记录 创建: fjl
+        /// </summary>
+        /// <returns>返回记录列表</returns>
         public async Task<List<LogModel>> LoadDbLogAsync()
         {
             await Task.CompletedTask;
             List<LogModel> logs = new List<LogModel>();
-            logs = DBHelper.GetAllLog();
+            logs = logDao.GetAllLog();
             //数据排序，便于图表按序显示
-            logs = logs.OrderBy(o => o.Create_time).ToList();
+            logs = logs.OrderBy(o => o.Create_Time).ToList();
             return logs;
         }
 
-        /// <summary>
-        /// 对从数据库获取的site做初始处理，初始化统计站点，初始化站点选中状态
-        /// </summary>
-        /// <param name="sites"></param>
-        /// <returns></returns>
-        public async Task<Tuple<ObservableCollection<SelectSite>,List<SiteModel>>> SelectSitesAsync(List<SiteModel> sites)
-        {
-            var selectSites = new ObservableCollection<SelectSite>();
-            var Sites = new List<SiteModel>();
-            foreach (var item in sites)
-            {
-                //初始时默认选中前五条
-                if (!item.Is_pre_check)
-                {
-                    if (selectSites.Count < 5)
-                    {
-                        Sites.Add(item);
-                        selectSites.Add(new SelectSite() { Site = item, IsSelected = true });
-                    }
-                    else
-                    {
-                        selectSites.Add(new SelectSite() { Site = item, IsSelected = false });
-                    }
-                }
-            }
-            await Task.CompletedTask;
-            return new Tuple<ObservableCollection<SelectSite>, List<SiteModel>>(selectSites, Sites);
-        }
-
-        /// <summary>
-        /// 站点信息补全，添加图片及类型说明
-        /// </summary>
-        /// <param name="selectSites"></param>
-        /// <returns></returns>
-        public async Task<ObservableCollection<SelectSite>> SelectSiteInfoAsync(ObservableCollection<SelectSite> selectSites)
-        {
-            foreach (var item in selectSites)
-            {
-                if (item.Site.Is_server)
-                {
-                    item.ImagePath = "../images/ic_server.png";
-                    item.SiteType = "SERVER";
-                }
-                else
-                {
-                    item.ImagePath = "../images/ic_website.png";
-                    item.SiteType = "WEBSITE";
-                }
-            }
-            await Task.CompletedTask;
-            return selectSites;
-        }
-
-        /// <summary>
-        /// 线性图图例
-        /// </summary>
-        /// <param name="sites"></param>
-        /// <returns></returns>
-        public async Task<ObservableCollection<ChartLengend>> ChartLengendAsync(List<SiteModel> sites)
-        {
-            int i = 0;
-            foreach (var item in sites)
-            {
-
-                Lengend.Add(new ChartLengend() { Title = item.Site_name, Fill = DefaultPalette.FillEntries.Brushes[i] });
-                i++;
-            }
-            await Task.CompletedTask;
-            return Lengend;
-        }
-        #endregion
-
-        #region 数据统计
-        /// <summary>
-        /// 计算线性图结果
-        /// </summary>
-        /// <param name="sites"></param>
-        /// <param name="logs"></param>
-        /// <returns></returns>
-        public async Task<Tuple<ObservableCollection<ObservableCollection<Chart1>>, int[,]>> CacuChartAsync(List<SiteModel> sites,List<LogModel> logs)
-        {
-            var chart1Collection = new ObservableCollection<ObservableCollection<Chart1>>();
-            //对每个站点进行统计
-            DateTime time = DateTime.Now;
-            var count = Infos.Sites.Count;
-            int[,] siteResultCount = new int[count, 3];
-            int index = 0;//二维数组的行序
-            foreach (var site in Infos.Sites)
-            {
-                //该站点的数据序列,若站点序列只有一条数据，线性表表现为不显示
-                ObservableCollection<Chart1> chart1Series = new ObservableCollection<Chart1>();
-                //站点各项请求结果统计
-                int successCount = 0, errorCount = 0, overtimeCount = 0;
-                foreach (var log in Infos.Logs)
-                {
-                    #region 统计站点信息
-                    if (log.Site_id == site.Id)
-                    {
-                        //该条记录结果统计
-                        string result = ""; Double responseTime = 0;
-                        //判断并记录该条log是成功，失败，还是超时
-                        if (!log.Is_error)
-                        {
-                            //成功
-                            successCount++; result = "Success";
-                            responseTime = Math.Log10(log.Request_time);
-                        }
-                        else if (log.Status_code == "1002") //状态码为1002时表示请求超时
-                        {
-                            //超时
-                            overtimeCount++; result = "OverTime";
-                            responseTime = Math.Log10(log.Request_time);
-                        }
-                        else
-                        {
-                            //失败
-                            errorCount++; result = "Error";
-                            responseTime = 0;
-                        }
-                        chart1Series.Add(new Chart1() { RequestTime = log.Create_time, Result = result, ResponseTime = responseTime });
-                    }
-                    #endregion
-                }
-                //将统计好的结果加入到序列集合
-                chart1Collection.Add(chart1Series);
-
-                siteResultCount[index,0] = successCount;
-                siteResultCount[index, 1] = errorCount;
-                siteResultCount[index, 2] = overtimeCount;
-                index++;
-            }
-            await Task.CompletedTask;
-            return new Tuple<ObservableCollection<ObservableCollection<Chart1>>, int[,]>(chart1Collection, siteResultCount);
-        }
-
-        /// <summary>
-        /// 计算柱状图结果，列表数据同
-        /// </summary>
-        /// <param name="sites"></param>
-        /// <param name="requestResults"></param>
-        /// <returns></returns>
-        public Tuple<ObservableCollection<BarChartData>,ObservableCollection<BarChartData>> CacuBarChart(List<SiteModel> sites, int[,] requestResults)
-        {
-            int index = 0;
-            foreach (var item in sites)
-            {
-                //添加图片
-                string type;
-                if (item.Is_server)
-                {
-                    type = "SERVER"; //+(SERVER)区分不同站点类型同名情况
-                    Infos.BarChart.Add(new BarChartData() { SiteName = item.Site_name + "(SERVER)", Success = requestResults[index,0],
-                        Error = requestResults[index, 1], Overtime = requestResults[index, 2]
-                    });
-                }
-                else
-                {
-                    type = "WEBSITE";
-                    Infos.BarChart.Add(new BarChartData() { SiteName = item.Site_name, Success = requestResults[index, 0],
-                        Error = requestResults[index, 1], Overtime = requestResults[index, 2]
-                    });
-                }
-                //第三个图表（grid1）数据
-                Infos.GridChart.Add(new BarChartData() { SiteName = item.Site_name, Success = requestResults[index, 0],
-                    Error = requestResults[index, 1], Overtime = requestResults[index, 2], Type = type });
-                index++;
-            }
-            return new Tuple<ObservableCollection<BarChartData>, ObservableCollection<BarChartData>>(Infos.BarChart, Infos.GridChart);
-        }
         #endregion
 
         #region 响应事件
         /// <summary>
-        /// 切换类型
+        /// 切换类型 创建: fjl
         /// </summary>
-        /// <param name="type"></param>
-        public void TypeChanged_Data(string type)
+        /// <param name="type">当前所选请求结果类型</param>
+        public bool TypeChanged(string type)
         {
-            Debug.WriteLine("TypeChanged:" + Type);
             if (Infos != null)
             {
                 //重新计算需清空（前台所绑定属性）
-                Infos.Chart1CollectionCopy.Clear();
+                Infos.LineChartCollectionCopy.Clear();
                 //根据所选类型从图表1序列集合中选择符合的数据
-                foreach (var items in Chart1Collection)
+                foreach (var items in LineChartCollection)
                 {
-                    if (Type.Equals("显示全部"))
+                    if (type.Equals("All"))
                     {
-                        Infos.Chart1CollectionCopy.Add(items);
+                        Infos.LineChartCollectionCopy.Add(items);
                     }
                     else
                     {
                         //每个站点序列
-                        ObservableCollection<Chart1> dataItem = new ObservableCollection<Chart1>();
+                        ObservableCollection<LineChartData> dataItem = new ObservableCollection<LineChartData>();
                         //请求结果符合当前所选类别时，添加到序列(Linq 查询表达式)
-                        foreach (var item in items.Where(i => i.Result.Equals(Type)).Select(i => i))
+                        foreach (var item in items.Where(i => i.Result.Equals(type)).Select(i => i))
                         {
                             dataItem.Add(item);
                         }
                         //序列集合
-                        Infos.Chart1CollectionCopy.Add(dataItem);
+                        Infos.LineChartCollectionCopy.Add(dataItem);
                     }  
                 }
+                return true;
             }
+            return false;
         }
 
         /// <summary>
-        /// 选择站点
+        /// 切换至选择站点页面 创建: fjl
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-        public void ChartFliter_Click(object sender, RoutedEventArgs e)
+        public void ChartFliterClick()
         {
             Infos.State1 = Visibility.Collapsed;
             Infos.State2 = Visibility.Visible;
         }
 
         /// <summary>
-        /// 确定站点并切换页面
+        /// 确定站点并切换页面 创建: fjl
         /// </summary>
-        public async void Accept_ClickAsync()
+        public async Task<bool> AcceptClickAsync()
         {
             //清空数据，重新统计
-            Infos.Sites.Clear();
+            Infos.SiteSelected.Clear();
             Lengend.Clear();
-            Chart1Collection.Clear();
-            Infos.GridChart.Clear();
+            LineChartCollection.Clear();
             Infos.BarChart.Clear();
-            foreach (var item in Infos.SelectSites.Where(i => i.IsSelected == true).Select(i => i.Site))
+            foreach (var item in Infos.SiteInfoCompleted.Where(i => i.IsSelected == true).Select(i => i.Site))
             {
                 //获取选择的站点
-                Infos.Sites.Add(item);
+                Infos.SiteSelected.Add(item);
             }
             //选择站点数量大于上限进行提示
-            if (Infos.Sites.Count > 5)
+            if (Infos.SiteSelected.Count > MAX_NUMBER_OF_SITE)
             {
-                ShowMessageDialog();
+                var msgDialog = new Windows.UI.Popups.MessageDialog("站点最多选择五个！！") { Title = "错误提示" };
+                await msgDialog.ShowAsync();
+                return false;
             }
             else
             {
-                Infos.State1 = Visibility.Visible;
                 Infos.State2 = Visibility.Collapsed;
+                Infos.State3 = Visibility.Visible;
+                Lengend = await ChartDao.SetLineChartLengendAsync(Infos.SiteSelected);
                 //重新统计数据
-                var getResult = await Task.Run(() => CacuChartAsync(Infos.Sites, Infos.Logs));
-                foreach (var item in getResult.Item1)
-                {
-                    Chart1Collection.Add(item);
-                }
-                //Chart1Collection = getResult.Item1;
-                CacuBarChart(Infos.Sites, getResult.Item2);
+                var getResult = await ChartDao.StatisticsSiteRequestResultAsync(Infos.SiteSelected, Infos.Logs);
+                LineChartCollection = getResult.Item1;
+                Infos.BarChart = getResult.Item2;
+                Infos.State3 = Visibility.Collapsed;
+                Infos.State1 = Visibility.Visible;
                 //统计完成后触发此方法，计算前台需要显示的数据
-                TypeChanged_Data(Type);
-                await ChartLengendAsync(Infos.Sites);
+                TypeChanged(RequestResultType);
+                return true;
             }
         }
 
-        //选择站点上限提示对话框
-        private async void ShowMessageDialog()
-        {
-            var msgDialog = new Windows.UI.Popups.MessageDialog("站点最多选择五个！！") { Title = "提示" };
-            await msgDialog.ShowAsync();
-        }
-
         /// <summary>
-        /// Pivot 切换时间区间时触发（当天，近三天，近一周）
+        /// Pivot 切换时间区间时触发（当天，近三天，近一周）创建: fjl
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-        public void Pivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        /// <returns>返回SelectedIndex</returns>
+        public int PivotSelectionChanged()
         {
-
-            Pivot _p = sender as Pivot;
-            int _selectedIndex = _p.SelectedIndex;
-            Debug.WriteLine("Pivot_SelectionChanged();");
+            int _selectedIndex = PivotIndex;
             switch (_selectedIndex)
             {
                 case 0:
-                    Infos.DateTimeContinuousAxisProperties.MaxnumDateTime = DateTime.Now;
-                    Infos.DateTimeContinuousAxisProperties.MinnumDateTime = DateTime.Now.AddHours(-23);
-                    Infos.DateTimeContinuousAxisProperties.ChartTitle = "Results within the last 24 hours";
-                    break;
+                    Infos.HAxisProperties.MaxnumDateTime = DateTime.Now;
+                    Infos.HAxisProperties.MinnumDateTime = DateTime.Now.AddHours(-23);
+                    Infos.HAxisProperties.ChartTitle = "Results within the last 24 hours";
+                    return _selectedIndex;
                 case 1:
-                    Infos.DateTimeContinuousAxisProperties.MaxnumDateTime = DateTime.Now;
-                    Infos.DateTimeContinuousAxisProperties.MinnumDateTime = DateTime.Now.AddDays(-2);
-                    Infos.DateTimeContinuousAxisProperties.ChartTitle = "Nearly three days of request results";
-                    break;
+                    Infos.HAxisProperties.MaxnumDateTime = DateTime.Now;
+                    Infos.HAxisProperties.MinnumDateTime = DateTime.Now.AddDays(-2);
+                    Infos.HAxisProperties.ChartTitle = "Nearly three days of request results";
+                    return _selectedIndex;
                 case 2:
-                    Infos.DateTimeContinuousAxisProperties.MaxnumDateTime = DateTime.Now;
-                    Infos.DateTimeContinuousAxisProperties.MinnumDateTime = DateTime.Now.AddDays(-6);
-                    Infos.DateTimeContinuousAxisProperties.ChartTitle = "Nearly a week of request results";
-                    break;
+                    Infos.HAxisProperties.MaxnumDateTime = DateTime.Now;
+                    Infos.HAxisProperties.MinnumDateTime = DateTime.Now.AddDays(-6);
+                    Infos.HAxisProperties.ChartTitle = "Nearly a week of request results";
+                    return _selectedIndex;
                 default:
                     break;
             }
-            ChangeStepUnitStep(_selectedIndex);
-            TypeChanged_Data(Type);
-        }
-
-        /// <summary>
-        /// 响应式修改第一个图表的属性
-        /// </summary>
-        /// <param name="index"></param>
-        public void ChangeStepUnitStep(int index)
-        {
-            switch (index)
-            {
-                case 0:
-                    Infos.DateTimeContinuousAxisProperties.MajorStep = 6;
-                    Infos.DateTimeContinuousAxisProperties.MajorStepUnit = TimeInterval.Hour;
-                    break;
-                case 1:
-                    Infos.DateTimeContinuousAxisProperties.MajorStep = 1;
-                    Infos.DateTimeContinuousAxisProperties.MajorStepUnit = TimeInterval.Day;
-                    break;
-                case 2:
-                    Infos.DateTimeContinuousAxisProperties.MajorStep = 1;
-                    Infos.DateTimeContinuousAxisProperties.MajorStepUnit = TimeInterval.Day;
-                    break;
-                default:
-                    break;
-            }
+            return ERROR_CODE;
         }
         #endregion
-
     }
-    #region 图表页面各项数据类
 
+    #region 图表标签格式化，颜色转换等工具类
     /// <summary>
-    /// 封装图表1 DateTimeContinuousAxis坐标轴使用的属性
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 图表数据点颜色转换器
     /// </summary>
-    public class Chart1DateTimeContinuousAxisProperties : ObservableObject
+    public class DataPointToBrushConverter : IValueConverter
     {
-        private TimeInterval majorStepUnit;
-        private double majorStep;
+        public object Convert(object value, Type targetType, object parameter, string language)
+        {
+            DataPoint point = value as DataPoint;
+            if (point == null)
+            {
+                return value;
+            }
+
+            var series = point.Presenter as LineSeries;
+            if (point.Parent == null || series == null)
+            {
+                return value;
+            }
+
+            return series.Stroke;
+        }
+
+        public object ConvertBack(object value, Type targetType, object parameter, string language)
+        {
+            throw new NotImplementedException();
+        }
+    }
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 对数轴标签格式化
+    /// </summary>
+    public class CustomLogarithmicAxisLabelFormatter : IContentFormatter
+    {
+        public object Format(object owner, object content)
+        {
+            // The owner parameter is the Axis instance which labels are currently formatted
+            var axis = owner as Axis;
+            var con = Convert.ToInt32(content == null ? "" : content.ToString());
+            if (con >= 1000)
+            {
+                content = con / 1000 + "s";
+            }
+            else
+            {
+                content = con + "ms";
+            }
+            return content.ToString();
+        }
+    }
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 时间轴标签格式化
+    /// </summary>
+    public class CustomDateTimeAxisLabelFormatter : IContentFormatter
+    {
+        public object Format(object owner, object content)
+        {
+            // The owner parameter is the Axis instance which labels are currently formatted
+            var axis = owner as DateTimeContinuousAxis;
+            var con = Convert.ToDateTime(content);
+
+            if(axis.Title.ToString().Contains("three days") || axis.Title.ToString().Contains("week"))
+            {
+                var con_str = String.Format("{0:MM-dd HH:mm}", con);
+                return con_str;
+            }
+            else
+            {
+                var con_str = String.Format("{0:HH:mm}", con);
+                return con_str;
+            }
+        }
+    }
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 分类轴标签格式化（柱状图）
+    /// </summary>
+    public class CustomCategoricalAxisLabelFormatter : IContentFormatter
+    {
+        public object Format(object owner, object content)
+        {
+            // The owner parameter is the Axis instance which labels are currently formatted
+            var axis = owner as DateTimeContinuousAxis;
+            var siteId = Convert.ToInt32(content == null ? "" : content.ToString());
+            foreach (var item in ChartPageViewModel.siteModels.Where(i => i.Id == siteId).Select(i => i))
+            {
+                return "#" + item.Id + " " + item.Site_name;
+            }
+            return "UnknownID" + content.ToString();
+        }
+    }
+    #endregion
+
+    #region 图表页面各项数据类
+    /// /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 封装线形图 DateTimeContinuousAxis坐标轴使用的属性
+    /// </summary>
+    public class LineChartHAxisProperties : ObservableObject
+    {
         //图表1 坐标轴时间线结束值
         private DateTime maxnumDateTime = DateTime.Now;
         //图表1 坐标轴时间线起始值
         private DateTime minnumDateTime = DateTime.Now.Date;
-        private string chartTitle = "Today's request results";
+        private string chartTitle;
 
         public string ChartTitle
         {
             get { return chartTitle; }
             set { chartTitle = value; RaisePropertyChanged(() => ChartTitle); }
-        }
-        
-        /// <summary>
-        /// 第一个图表的横轴单位
-        /// </summary>
-        public TimeInterval MajorStepUnit
-        {
-            get => majorStepUnit;
-            set
-            {
-                majorStepUnit = value;
-                RaisePropertyChanged(() => MajorStepUnit);
-            }
-        }
-        /// <summary>
-        /// 第一个图表的横轴坐标之间的间隔
-        /// </summary>
-        public double MajorStep
-        {
-            get => majorStep;
-            set
-            {
-                majorStep = value;
-                RaisePropertyChanged(() => MajorStep);
-            }
         }
 
         public DateTime MaxnumDateTime
@@ -547,16 +422,12 @@ namespace ServerMonitor.ViewModels
             get { return minnumDateTime; }
             set { minnumDateTime = value; RaisePropertyChanged(() => MinnumDateTime); }
         }
-
-        public Chart1DateTimeContinuousAxisProperties()
-        {
-            MajorStep = 1;
-            MajorStepUnit = TimeInterval.Hour;
-        }
     }
-
-    //第一个图表的图例
-    public class ChartLengend : ObservableObject
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 线形图的图例
+    /// </summary>
+    public class LineChartLengend : ObservableObject
     {
         private string title;
 
@@ -574,9 +445,11 @@ namespace ServerMonitor.ViewModels
         }
 
     }
-
-    //站点选择类
-    public class SelectSite : ObservableObject
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 完善站点信息
+    /// </summary>
+    public class AddSiteInfo : ObservableObject
     {
         private string imagepath;
 
@@ -617,9 +490,11 @@ namespace ServerMonitor.ViewModels
         }
 
     }
-
-    //第一个图表,线性图数据类
-    public class Chart1:ObservableObject
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 线性图数据类
+    /// </summary>
+    public class LineChartData:ObservableObject
     {
 
         //发起请求时间
@@ -631,9 +506,9 @@ namespace ServerMonitor.ViewModels
             set { requestTime = value; RaisePropertyChanged(() => RequestTime); }
         }
         //站点请求回复时间
-        private Double responseTime;
+        private Double? responseTime;
 
-        public Double ResponseTime
+        public Double? ResponseTime
         {
             get { return responseTime; }
             set { responseTime = value; RaisePropertyChanged(() => ResponseTime); }
@@ -647,17 +522,33 @@ namespace ServerMonitor.ViewModels
             set { result = value; RaisePropertyChanged(() => Result); }
         }
     }
-    //柱形图（列表）数据类
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 柱形图（列表）数据类
+    /// </summary>
     public class BarChartData : ObservableObject
     {
         //站点类型
-        private string type;
+        private string address;
 
-        public string Type
+        public string Address
         {
-            get { return type; }
-            set { type = value; RaisePropertyChanged(() => Type); }
+            get { return address; }
+            set { address = value; RaisePropertyChanged(() => Address); }
         }
+        //站点id
+        private string siteId;
+
+        public string SiteId
+        {
+            get { return siteId; }
+            set
+            {
+                siteId = value;
+                RaisePropertyChanged(() => SiteId);
+            }
+        }
+
         //站点名
         private string siteName;
 
@@ -670,6 +561,7 @@ namespace ServerMonitor.ViewModels
                 RaisePropertyChanged(() => SiteName);
             }
         }
+        //以下为站点请求结果
         private int error;
 
         public int Error
@@ -681,7 +573,6 @@ namespace ServerMonitor.ViewModels
                 RaisePropertyChanged(() => Error);
             }
         }
-        //以下为站点请求结果
         private int success;
 
         public int Success
@@ -705,8 +596,11 @@ namespace ServerMonitor.ViewModels
             }
         }
     }
-    //页面所有数据
-    public class SiteRequestCountInfo : ObservableObject
+    /// <summary>
+    /// 创建：fjl  创建时间：2018/05/26
+    /// 页面主要数据封装类
+    /// </summary>
+    public class ChartSiteRequestCountInfo : ObservableObject
     {
         #region 变量
         //切换页面显示状态
@@ -715,30 +609,22 @@ namespace ServerMonitor.ViewModels
         private Visibility state3 = Visibility.Visible;
 
         //图表1 时间坐标轴 时隙(两个相邻时间差)及单位(Hour,Day)等属性
-        private Chart1DateTimeContinuousAxisProperties dateTimeContinuousAxisProperties
-            =new Chart1DateTimeContinuousAxisProperties();
+        private LineChartHAxisProperties hAxisProperties
+            =new LineChartHAxisProperties();
 
         //数据库日志
         private List<LogModel> logs;
-        //选择站点
-        private ObservableCollection<SelectSite> selectSites;
+        //完善站点信息
+        private ObservableCollection<AddSiteInfo> siteInfoCompleted;
         //获取被选中的站点
-        private List<SiteModel> sites;
+        private List<SiteModel> siteSelected;
         //柱形图数据
         private ObservableCollection<BarChartData> barChart;
         //图表1所有系列集合
-        ObservableCollection<ObservableCollection<Chart1>> chart1CollectionCopy;
-        //页面1表格数据
-        private ObservableCollection<BarChartData> gridChart;
+        ObservableCollection<ObservableCollection<LineChartData>> lineChartCollectionCopy;
         #endregion
 
         #region 属性
-
-        public ObservableCollection<BarChartData> GridChart
-        {
-            get { return gridChart; }
-            set { gridChart = value; RaisePropertyChanged(() => GridChart); }
-        }
 
         public Visibility State1
         {
@@ -768,16 +654,16 @@ namespace ServerMonitor.ViewModels
             }
         }
 
-        public List<SiteModel> Sites
+        public List<SiteModel> SiteSelected
         {
-            get { return sites; }
-            set { sites = value; RaisePropertyChanged(() => Sites); }
+            get { return siteSelected; }
+            set { siteSelected = value; RaisePropertyChanged(() => SiteSelected); }
         }
 
-        public ObservableCollection<SelectSite> SelectSites
+        public ObservableCollection<AddSiteInfo> SiteInfoCompleted
         {
-            get { return selectSites; }
-            set { selectSites = value; RaisePropertyChanged(() => SelectSites); }
+            get { return siteInfoCompleted; }
+            set { siteInfoCompleted = value; RaisePropertyChanged(() => SiteInfoCompleted); }
         }
 
         public ObservableCollection<BarChartData> BarChart
@@ -790,20 +676,20 @@ namespace ServerMonitor.ViewModels
             }
         }
 
-        public ObservableCollection<ObservableCollection<Chart1>> Chart1CollectionCopy
+        public ObservableCollection<ObservableCollection<LineChartData>> LineChartCollectionCopy
         {
-            get { return chart1CollectionCopy; }
+            get { return lineChartCollectionCopy; }
             set
             {
-                chart1CollectionCopy = value;
-                RaisePropertyChanged(() => Chart1CollectionCopy);
+                lineChartCollectionCopy = value;
+                RaisePropertyChanged(() => LineChartCollectionCopy);
             }
         }
 
-        public Chart1DateTimeContinuousAxisProperties DateTimeContinuousAxisProperties
+        public LineChartHAxisProperties HAxisProperties
         {
-            get { return dateTimeContinuousAxisProperties; }
-            set { dateTimeContinuousAxisProperties = value; RaisePropertyChanged(() => DateTimeContinuousAxisProperties); }
+            get { return hAxisProperties; }
+            set { hAxisProperties = value; RaisePropertyChanged(() => HAxisProperties); }
         }
         #endregion
     }

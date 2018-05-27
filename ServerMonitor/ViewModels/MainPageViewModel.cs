@@ -16,6 +16,12 @@ using System.Net;
 using System.Net.Sockets;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using ServerMonitor.Util;
+using ServerMonitor.Services.RequestServices;
+using ServerMonitor.ViewModels.BLL;
+using ServerMonitor.SiteDb;
+using Windows.UI.Xaml.Data;
+using ServerMonitor.LogDb;
 
 namespace ServerMonitor.ViewModels
 {
@@ -101,6 +107,20 @@ namespace ServerMonitor.ViewModels
                 RaisePropertyChanged(() => T);
             }
         }
+
+        private bool requestAsyncStat = false;
+        /// <summary>
+        /// 异部请求状态
+        /// </summary>
+        public bool RequestAsyncStat
+        {
+            get => requestAsyncStat;
+            set
+            {
+                requestAsyncStat = value;
+                RaisePropertyChanged(() => RequestAsyncStat);
+            }
+        }
         #endregion 绑定数据
 
         #region 系统函数
@@ -150,18 +170,60 @@ namespace ServerMonitor.ViewModels
         /// <summary>
         /// 用于precheck方法
         /// </summary>
-        public static void Pre_Check()
+        public async Task<bool> Pre_Check()
         {
-            //对google dns进行pre check (8.8.8.8)
-            var _googleDnsBack = Request.IcmpRequest(IPAddress.Parse("8.8.8.8"));
-            string _resultcolor = DataHelper.GetColor(_googleDnsBack);//得到返回值
             SiteModel _preCheckSite = DBHelper.GetSiteById(4);//初始化precheck记录，目前是ID 4 
-            _preCheckSite.Last_request_result = int.Parse(_resultcolor);//更新color
-            _preCheckSite.Request_count = _preCheckSite.Request_count + 1;//更新请求次数
-            DBHelper.UpdateSite(_preCheckSite);//更新站点
-            MainPageViewModel _getlist = new MainPageViewModel();
-            _getlist.GetListSite();//更新ui
-
+            MessageRemind toast = new MessageRemind();
+            //对google dns进行pre check (8.8.8.8)
+            //IcmpRequest request = new IcmpRequest(IPAddress.Parse("8.8.8.8"));
+            //var data = request.DoRequest();//发起请求 data可以指示值
+            //RequestObj requestObj;//用于存储icmp请求结果的对象              
+            //requestObj = DataHelper.GetProperty(request);
+            //_preCheckSite.Last_request_result = int.Parse(requestObj.Color);//更新color
+            //_preCheckSite.Request_count = _preCheckSite.Request_count + 1;//更新请求次数
+            //_preCheckSite.Request_interval = requestObj.TimeCost;
+            //if (data == false)
+            //{
+            //    toast.ShowToast(_preCheckSite);
+            //    _preCheckSite.Last_request_result = int.Parse("0");//更新color 
+            //}
+            //int up = -1;
+            //while (up == -1)
+            //{
+            //    up = DBHelper.UpdateSite(_preCheckSite);//更新站点
+            //}
+            string baiduDomain = "www.baidu.com";//设定一个网站供dns服务器进行解析
+            DNSRequest pre = new DNSRequest(IPAddress.Parse(_preCheckSite.Site_address), baiduDomain);
+            bool dnsFlag = await pre.MakeRequest();
+            //请求完毕
+            if ("1000".Equals(pre.Status))
+            {
+                //dns正常
+                _preCheckSite.Is_success = 1;
+            }
+            else if ("1001".Equals(pre.Status))
+            {
+                //unknown
+                _preCheckSite.Is_success = 2;
+            }
+            else if ("1002".Equals(pre.Status))
+            {
+                //timeout
+                _preCheckSite.Is_success = -1;
+            }
+            _preCheckSite.Request_TimeCost = pre.TimeCost;
+            _preCheckSite.Request_count += 1;
+            if (dnsFlag == false)
+            {
+                SiteDaoImpl impl = new SiteDaoImpl();
+                impl.SetAllSiteStatus(2);///所有站点置为unknown
+                //消息提醒
+                _preCheckSite.Is_success = 0;
+                toast.ShowToast(_preCheckSite);                          
+            }
+            DBHelper.UpdateSite(_preCheckSite);
+            GetListSite();//更新ui
+            return dnsFlag;
         }
         /// <summary>
         /// 请求所有服务的按钮事件
@@ -170,85 +232,113 @@ namespace ServerMonitor.ViewModels
         /// <param name="e"></param>
         public async void RequestAll_Click(object sender, RoutedEventArgs e)
         {
-            var sitelist = SiteItems;//获取sitelist
-            int leng = sitelist.Count;
-            for (int i = 0; i < leng; i++)
+            // P操作 禁用刷新按钮
+            (sender as AppBarButton).IsEnabled = false;
+            RequestAsyncStat = true;
+            MessageRemind toast = new MessageRemind();
+            //首先进行precheck 
+            bool pre =  await Pre_Check();
+            if (pre)
             {
-                var item = sitelist[i];
-                var _siteid = item.Id;
-                var _sitetype = item.Is_server;
-                var _siteprotocol = item.Protocol_type;
-                var _address = item.Site_address;
-                if (_sitetype == true)
+                // 引入封装的工具类  --xb
+                SiteDetailUtilImpl util = new SiteDetailUtilImpl();
+                // 引入封装的SiteDAO
+                SiteDaoImpl siteDao = new SiteDaoImpl();
+                var sitelist = SiteItems;//获取sitelist
+                int leng = sitelist.Count;
+                //遍历sitelist 根据协议进行请求
+                for (int i = 0; i < leng; i++)
                 {
-                    //如果是服务器 需要发起ICMP请求 测试连通性
-                    string url = _address;
-                    IPAddress reIP;
-                    //var debug = IPAddress.Parse(url);
-                    //var test = IPAddress.TryParse(url, out reIP);
-                    if (!IPAddress.TryParse(url, out reIP))
+                    // 获取站点对象   --xb
+                    SiteModel siteElement = siteDao.GetSiteById(sitelist[i].Id);
+                    // 创建用于记录此次请求的Log对象   --xb
+                    LogModel log = null;
+                    if (!siteElement.Is_Monitor)
                     {
-                        //如果输入的不是ip地址               
-                        //通过域名解析ip地址
-                        url = url.Substring(url.IndexOf('w'));//网址截取从以第一w
-                        IPAddress[] hostEntry = await Dns.GetHostAddressesAsync(url);
-                        for (int m = 0; m < hostEntry.Length; m++)
-                        {
-                            if (hostEntry[m].AddressFamily == AddressFamily.InterNetwork)
+                        continue;
+                    }
+                    IPAddress _siteAddress_redress = await util.GetIPAddressAsync(siteElement.Site_address);
+                    switch (siteElement.Protocol_type)//根据协议请求站点
+                    {
+                        // HTTP/HTTPS协议请求   --xb
+                        // 目前HTTP与HTTPS没有做协议请求上的区分  --xb
+                        case "HTTPS":
+                        case "HTTP":
+                            try
                             {
-                                reIP = hostEntry[m];
-                                break;
+                                // 发起HTTP请求，生成请求记录并更新站点信息  --xb
+                                log = await util.RequestHTTPSite(siteElement, HTTPRequest.Instance);
                             }
-                        }
+                            catch (Exception ex)
+                            {
+                                DBHelper.InsertErrorLog(ex);
+                                log = null;
+                            }
+                            break;
+                        // DNS协议请求   --xb
+                        case "DNS":
+                            // 发起DNS请求，生成请求记录并更新站点信息  --xb
+                            log = await util.AccessDNSServer(siteElement, DNSRequest.Instance);
+                            break;
+                        // ICMP协议请求   --xb
+                        case "ICMP":
+                            ICMPRequest icmp = new ICMPRequest(_siteAddress_redress);
+                            // 发起ICMP请求，生成请求记录并更新站点信息  --xb
+                            log = await util.ConnectToServerWithICMP(siteElement, icmp);
+                            break;
+                        // FTP协议请求   --xb
+                        case "FTP":
+                            // 发起FTP请求，生成请求记录并更新站点信息  --xb
+                            log = await util.AccessFTPServer(siteElement, FTPRequest.Instance);
+                            break;
+                        // SMTP协议请求   --xb
+                        case "SMTP":
+                            // 发起SMTP请求，生成请求记录并更新站点信息  --xb
+                            SMTPRequest _smtpRequest = new SMTPRequest(siteElement.Site_address, siteElement.Server_port);
+                            log = await util.AccessSMTPServer(siteElement, _smtpRequest);
+                            break;
+                        // 补充之前欠缺的Socket服务器请求   --xb
+                        case "SOCKET":                            
+                            // 初始化Socket请求对象
+                            SocketRequest _socketRequest = new SocketRequest
+                            {
+                                TargetEndPoint = new IPEndPoint(_siteAddress_redress, siteElement.Server_port)
+                            };
+                            // 请求指定终端，并生成对应的请求记录，最后更新站点信息
+                            log = await util.ConnectToServerWithSocket(siteElement, _socketRequest);
+                            break;
+                        // 补充之前欠缺的SSH服务器请求   --xb
+                        case "SSH":
+                            log = await util.AccessSSHServer(siteElement, new SSHRequest(siteElement.Site_address, SshLoginType.Anonymous));
+                            break;
+                        default:
+                            break;
                     }
-                    Dictionary<string, string> backData = new Dictionary<string, string>();
-
-                    backData = Request.IcmpRequest(reIP);
-                    SiteModel upSite = new SiteModel();
-                    upSite = DBHelper.GetSiteById(item.Id);
-                    var color = DataHelper.GetColor(backData);
-                    var dictionary = backData;
-                    var time = DataHelper.GetTime(backData);
-
-                    try
+                    if (null != log)
                     {
-                        upSite.Last_request_result = int.Parse(color);
-                        upSite.Request_interval = int.Parse(time);
-                        DBHelper.UpdateSite(upSite);
-                    }
-                    catch { }
-                    GetListSite();//更新站点列表              
-                }
-                else
-                {
-                    //不是服务器
-                    if (Convert.ToBoolean(string.Compare("_siteprotocol", "HTTPS", true)) || Convert.ToBoolean(string.Compare("_siteprotocol", "HTTP", true)))
-                    {
-                        //需要发起HTTP请求
-                        //需要域名传入
-                        //发起http请求示例，传入网址，返回状态码和请求时间
-                        string reback = await Request.HttpRequest(_address);
-                        var color = DataHelper.GetHttpColor(reback);
-                        var time = DataHelper.GetHttpTime(reback);
-                        var status = DataHelper.GetHttpStatus(reback);
-                        SiteModel upSite = new SiteModel();
-                        upSite = DBHelper.GetSiteById(item.Id);
-                        try
+                        // 将请求的记录插入数据库  --xb
+                        LogDaoImpl logDao = new LogDaoImpl();
+                        logDao.InsertOneLog(log);
+                        // 如果请求失败，提醒用户  --xb
+                        if (log.Is_error)
                         {
-                            upSite.Last_request_result = int.Parse(color);
-                            upSite.Status_code = status;
-                            upSite.Request_interval = int.Parse(time);
-                            DBHelper.UpdateSite(upSite);
+                            // 消息提醒  --xb
+                            toast.ShowToast(siteElement);
                         }
-                        catch { }
-                        GetListSite();
-                        //Request.GetHttpResponse(infos.Detail_Site.Site_address);
+                    }
+                    // 说明此次请求处于异常状态，记录进数据库中
+                    else
+                    {
+                        DBHelper.InsertErrorLog(new Exception("Insert Log failed!Beacuse log to insert is null"));
                     }
                 }
+                GetListSite();
             }
-            var sitelist1 = SiteItems;
+            // V操作 启用刷新按钮
+            (sender as AppBarButton).IsEnabled = true;
+            RequestAsyncStat = false;
         }
-        
+
         /// <summary>
         /// add server点击事件
         /// </summary>
@@ -257,12 +347,6 @@ namespace ServerMonitor.ViewModels
         public void Add_Server(object sender, RoutedEventArgs e)
         {
             NavigationService.Navigate(typeof(Views.AddServerPage), "1,-1"); //1MainPage, 2 AllServerPage; -1没有id是新建site
-            ShowAddServerPage();
-        }
-        private void ShowAddServerPage()
-        {
-            //var msgPopup = new AddServerPage();
-            //AddServerPage.ShowWindow();
         }
 
         /// <summary>
@@ -272,12 +356,7 @@ namespace ServerMonitor.ViewModels
         /// <param name="e"></param>
         public void Add_Website(object sender, RoutedEventArgs e)
         {
-            ShowAddWebsitePage();
-        }
-        private void ShowAddWebsitePage()
-        {
-            var msgPopup = new AddWebsitePage();
-            AddWebsitePage.ShowWindow();
+            NavigationService.Navigate(typeof(Views.AddWebsitePage), "1,-1"); //1MainPage, 2 AllServerPage; -1没有id是新建site
         }
 
         /// <summary>
@@ -333,15 +412,17 @@ namespace ServerMonitor.ViewModels
         /// <param name="e"></param>
         public void CopyFlyoutItem_Click(object sender, RoutedEventArgs e)
         {
-            var q = from t in SiteItems
-                    where t.Id == rightTapped_SiteId
-                    select t;
             var q1 = from t in sites
                      where t.Id == rightTapped_SiteId
                      select t;
-            SiteModel site = CloneSite(q1.First());
+            SiteModel site = q1.First();
             site.Site_name = site.Site_name + " Copy";
-            site.Last_request_result = 2;
+            site.Is_success = 2;
+
+            site.Create_time = DateTime.Now;
+            site.Update_time = DateTime.Now;
+            site.Is_pre_check = false;
+
             if (DBHelper.InsertOneSite(site) == 1)
             {
                 GetListSite();
@@ -432,14 +513,14 @@ namespace ServerMonitor.ViewModels
             GetSitePerformance(sites);
 
             //PreCheck：针对其显示做处理
-            PreCheckColor = GetSiteItemColor(preCheck.Last_request_result);
+            PreCheckColor = GetSiteItemColor(preCheck.Is_success);
             PreCheckResult = GetSiteItemLastResult(preCheck);
             PreCheckName = preCheck.Site_name;
 
             //循环把数据添加在SiteItems（列表）中
             for (int i = 0; i < q.Count; i++)
             {
-                string color = GetSiteItemColor(q[i].Last_request_result); //得到在UI上对应站点颜色
+                string color = GetSiteItemColor(q[i].Is_success); //得到在UI上对应站点颜色
                 string result = GetSiteItemLastResult(q[i]);              //得到在UI上对应站点信息
                 if (q[i].Is_server)
                 {
@@ -454,7 +535,7 @@ namespace ServerMonitor.ViewModels
                         Protocol_type = q[i].Protocol_type,
                         Site_address = q[i].Site_address,
                     });
-                    ChangeSiteResult(q[i].Last_request_result);//在for循环内累加站点统计信息
+                    ChangeSiteResult(q[i].Is_success);//在for循环内累加站点统计信息
                 }
                 else
                 {
@@ -469,7 +550,7 @@ namespace ServerMonitor.ViewModels
                         Protocol_type = q[i].Protocol_type,
                         Site_address = q[i].Site_address,
                     });
-                    ChangeSiteResult(q[i].Last_request_result);
+                    ChangeSiteResult(q[i].Is_success);
                 }
             }
         }
@@ -492,14 +573,14 @@ namespace ServerMonitor.ViewModels
             {
                 q = (from t in list
                      where t.Is_Monitor == true
-                     where t.Last_request_result == 1
+                     where t.Is_success == 1
                      select t).ToList();
             }
             else
             {
                 q = (from t in list
                      where t.Is_Monitor == true
-                     where t.Last_request_result != 1
+                     where t.Is_success != 1
                      select t).ToList();
             }
             switch (order)  //1:id As 2:id De 3:字母 As 4:字母 De 排序
@@ -551,7 +632,7 @@ namespace ServerMonitor.ViewModels
 
             //排除不监听和precheck，再只留错误和超时的
             List<SiteModel> q = (from t in list
-                            where t.Is_Monitor == true && t.Is_pre_check == false && (t.Last_request_result == 0 || t.Last_request_result == -1)
+                            where t.Is_Monitor == true && t.Is_pre_check == false && (t.Is_success == 0 || t.Is_success == -1)
                             orderby t.Update_time descending
                             select t).ToList();
             // 循环判断站点超时还是错误
@@ -559,7 +640,7 @@ namespace ServerMonitor.ViewModels
             {
                 //Red：0错误，Orange：-1超时，Gray：2未知，Blue：1成功
                 //#D13438 #4682B4 #5D5A58 #f7630c，红蓝灰橙
-                if (q[i].Last_request_result == 0)
+                if (q[i].Is_success == 0)
                 {
                     OutageSites.Add(new OutageSite()
                     {
@@ -607,7 +688,7 @@ namespace ServerMonitor.ViewModels
                     continue;
                 }
                 var w = from t in logList   //总的采样 距现在3天内
-                        where DateTime.Now.Subtract(t.Create_time).Days < 3
+                        where DateTime.Now.Subtract(t.Create_Time).Days < 3
                         select t;
                 int total = w.Count(); //总的采样个数
                 if (total == 0)
@@ -621,12 +702,12 @@ namespace ServerMonitor.ViewModels
                 }
 
                 var x = from t in w
-                        where t.Request_time <= T
+                        where t.TimeCost <= T
                         select t;
                 int satis = x.Count();   //满意的样本个数
 
                 var y = from t in w
-                        where t.Request_time <= 4 * T && t.Request_time > T
+                        where t.TimeCost <= 4 * T && t.TimeCost > T
                         select t;
                 int toler = y.Count();          //可忍受样本个数
                 container.Add(new SitePerformance()
@@ -732,19 +813,19 @@ namespace ServerMonitor.ViewModels
             string result = "";
             if (site.Is_server)  //判断是不是服务器
             {
-                switch (site.Last_request_result) //0错误，-1超时，2未知，1成功
+                switch (site.Is_success) //0错误，-1超时，2未知，1成功
                 {
                     case 0:
-                        result = "Error in " + site.Request_interval + "ms";
+                        result = "Error in " + site.Request_TimeCost + "ms";
                         break;
                     case 1:
-                        result = "Port" + site.Server_port + " (open) in " + site.Request_interval + "ms";
+                        result = "Port" + site.Server_port + " (open) in " + site.Request_TimeCost + "ms";
                         break;
                     case 2:
                         result = "Unknown";
                         break;
                     case -1:
-                        result = "Timeout in " + site.Request_interval + "ms";
+                        result = "Timeout in " + site.Request_TimeCost + "ms";
                         break;
                     default:
                         break;
@@ -752,19 +833,19 @@ namespace ServerMonitor.ViewModels
             }
             else
             {
-                switch (site.Last_request_result)
+                switch (site.Is_success)
                 {
                     case 0:
-                        result = "Error in " + site.Request_interval + "ms";
+                        result = "Error in " + site.Request_TimeCost + "ms";
                         break;
                     case 1:
-                        result = site.Status_code + " (OK) in " + site.Request_interval + "ms";
+                        result = site.Status_code + " (OK) in " + site.Request_TimeCost + "ms";
                         break;
                     case 2:
                         result = "Unknown";
                         break;
                     case -1:
-                        result = "Timeout in " + site.Request_interval + "ms";
+                        result = "Timeout in " + site.Request_TimeCost + "ms";
                         break;
                     default:
                         break;

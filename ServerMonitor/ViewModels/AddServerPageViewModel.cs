@@ -1,12 +1,15 @@
 ﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using ServerMonitor.Controls;
+using ServerMonitor.DAOImpl;
 using ServerMonitor.Models;
+using ServerMonitor.Services.RequestServices;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -39,6 +42,7 @@ namespace ServerMonitor.ViewModels
 
         private string _Value = "Default";  //保存传过来的信息  为 "page,siteId"
         public string Value { get { return _Value; } set { Set(ref _Value, value); } }
+        private bool contactChange = false;  //true 绑定联系人改变了
         #endregion
 
         #region 系统函数
@@ -46,7 +50,7 @@ namespace ServerMonitor.ViewModels
         {
             Value = (suspensionState.ContainsKey(nameof(Value))) ? suspensionState[nameof(Value)]?.ToString() : parameter?.ToString();
             await Task.CompletedTask;
-            await Task.Run(()=> {    // OnNavigatedToAsync为异步方法，与OnLoaded谁先谁后不一定
+            await Task.Run(()=> {    // OnNavigatedToAsync为异步方法，与OnLoaded谁先谁后不一定 把数据从Value中解析出来
                 string[] arr = Value.Split(',');
                 try
                 {
@@ -61,8 +65,18 @@ namespace ServerMonitor.ViewModels
                 if (siteId != -1)
                 {
                     GetEditSite();  //需要id 放这里
+                    SetVS();
                 }
             });
+
+            //根据vs刷新选中联系人 相当于初始化SelectedContacts 放这才有vs为true的数据
+            for (int i = 0; i < Contacts.Count; i++)
+            {
+                if (vs[Contacts[i].Id])
+                {
+                    SelectedContacts.Add(Contacts[i]);
+                }
+            }
         }
 
         public override async Task OnNavigatedFromAsync(IDictionary<string, object> suspensionState, bool suspending)
@@ -84,6 +98,17 @@ namespace ServerMonitor.ViewModels
         #region 绑定数据
 
         #region UI控件的显示与其他
+        private Boolean noAnonymous = true;  //true 用户登陆  false：匿名
+        public Boolean NoAnonymous
+        {
+            get => noAnonymous;
+            set
+            {
+                noAnonymous = value;
+                RaisePropertyChanged(() => NoAnonymous);
+            }
+        }
+
         private Boolean livePort;  //Port是否可人为输入 true 可输入
         public Boolean LivePort
         {
@@ -145,6 +170,7 @@ namespace ServerMonitor.ViewModels
         private ObservableCollection<ContactModel> selectedContacts = new ObservableCollection<ContactModel>();  //选中的绑定联系人
         public ObservableCollection<ContactModel> SelectedContacts { get => selectedContacts; set => selectedContacts = value; }
 
+        //协议类型，在下面的辅助方法GetProtocolType(int type)里转换
         private int protocolType = 0;
         public int ProtocolType
         {
@@ -178,8 +204,8 @@ namespace ServerMonitor.ViewModels
             }
         }
 
-        private int port;
-        public int Port
+        private string port;
+        public string Port
         {
             get => port;
             set
@@ -276,7 +302,7 @@ namespace ServerMonitor.ViewModels
                 {
                     //在contactList的item里添加新控件时在这一步报错时，关闭vs，再打开看看
                     vss.IsSelected = vs[Contacts[i].Id];//根据vs设置contactList选中效果 
-                    tempVs[Contacts[i].Id] = vs[Contacts[i].Id];
+                    tempVs[Contacts[i].Id] = vs[Contacts[i].Id];  //vs->tempVs 在tempVs上更改数据
                 }
             }
         }
@@ -290,7 +316,7 @@ namespace ServerMonitor.ViewModels
         }
 
         /// <summary>
-        /// 侧边栏Ok按钮点击事件
+        /// 侧边栏Ok按钮点击事件 保存对绑定联系人的编辑
         /// </summary>
         public void Ok_Click(object sender, RoutedEventArgs e)
         {
@@ -308,6 +334,7 @@ namespace ServerMonitor.ViewModels
                     SelectedContacts.Add(Contacts[i]);
                 }
             }
+            contactChange = true;
         }
         
         /// <summary>
@@ -324,40 +351,142 @@ namespace ServerMonitor.ViewModels
         /// </summary>
         public void Domain_TextChanged(object sender, TextChangedEventArgs e)
         {
-            string domain = (sender as TextBox).Text.ToString();
-            IsEnabled = CheckDomain(domain);
+            bool flag = false;
+            var textBox = sender as TextBox;
+            if (textBox.Tag.Equals("1"))  //检查站点地址
+            {
+                string domain = textBox.Text.ToString();
+                flag = CheckDomain(domain);
+                //domain没问题了，看看Port有没有问题 另：只有0:ICMP，1:SOCKET需要手动输入Port，需判断 --xn
+                if (flag && (ProtocolType == 0 || ProtocolType == 1))
+                {
+                    flag = CheckPort(Port);
+                }
+            }
+            else   //检查端口
+            {
+                string port = textBox.Text.ToString();
+                flag = CheckPort(port);
+                if (flag) //Port没问题了，看看domain有没有问题 --xn
+                {
+                    flag = CheckDomain(SiteAddress);
+                }
+            }
+            IsEnabled = flag;
+        }
+        
+        /// <summary>
+        /// 上传提交，保存到数据库。改用异步方法 -xn
+        /// </summary>
+        public async Task SaveAsync()
+        {
+            if (!(await CheckSite()))
+            {
+                IsEnabled = false;
+                return;
+            }
+            if (siteId == -1)  //新建Site
+            {
+                SaveAdd();
+            }
+            else      //Edit site
+            {
+                SaveEdit();
+            }
+        }
+        /// <summary>
+        /// 新建保存
+        /// </summary>
+        public void SaveAdd()
+        {
+            SiteModel site = new SiteModel()
+            {
+                Is_server = true,
+                Monitor_interval = 5,
+                Is_Monitor = true,
+                Create_time = DateTime.Now,
+                Update_time = DateTime.Now,
+                Is_success = 2,
+                Request_succeed_code = "1000",
+            };
+
+            //将界面数据保存下来
+            GetUIDate(site);
+
+            //生成可存进数据库的list数据
+            List<SiteContactModel> contactSiteModels = new List<SiteContactModel>();
+            foreach (var item in vs)  
+            {
+                if (item.Value)
+                {
+                    contactSiteModels.Add(new SiteContactModel()
+                    {
+                        SiteId = siteId,
+                        ContactId = item.Key,
+                    });
+                }
+            }
+            //数据库操作
+            if (DBHelper.InsertOneSite(site) == 1)
+            {
+                var contactS = ContactSiteDAOImpl.Instance.InsertListConnects(contactSiteModels);
+                Jump(); //返回原界面
+            }
+        }
+        /// <summary>
+        /// 编辑保存
+        /// </summary>
+        public void SaveEdit()
+        {
+            SiteModel site = DBHelper.GetSiteById(siteId);
+            site.Protocol_content = null;
+            site.ProtocolIdentification = null;
+            site.Update_time = DateTime.Now;
+            
+            //生成可存进数据库的list数据
+            List<SiteContactModel> contactSiteModels = new List<SiteContactModel>();
+            foreach (var item in vs)
+            {
+                if (item.Value)
+                {
+                    contactSiteModels.Add(new SiteContactModel()
+                    {
+                        SiteId = siteId,
+                        ContactId = item.Key,
+                    });
+                }
+            }
+            //将界面数据保存下来 因为传入的是引用类型，所以无需返回值
+            GetUIDate(site);
+            //数据库操作
+            if (DBHelper.UpdateSite(site) == 1)
+            {
+                if (contactChange)
+                {
+                    var in1 = ContactSiteDAOImpl.Instance.DeletSiteAllConnect(siteId);
+                    var contactS = ContactSiteDAOImpl.Instance.InsertListConnects(contactSiteModels);
+                }
+                Jump();
+            }
         }
 
         /// <summary>
-        /// 上传提交，保存到数据库
+        /// 将界面数据保存下来
         /// </summary>
-        public void Save()
+        /// <param name="site">保存在该站点里</param>
+        public void GetUIDate(SiteModel site)
         {
-            SiteModel site;
-            if (siteId == -1)  //新建Site
-            {
-                site = new SiteModel()
-                {
-                    Is_server = true,
-                    Monitor_interval = 5,
-                    Is_Monitor = true,
-                    Create_time = DateTime.Now,
-                    Last_request_result = 2,
-                    Status_code = "1000/0",
-                    Request_succeed_code = "1000",
-                };
-            }
-            else    //Edit site
-            {
-                site = DBHelper.GetSiteById(siteId);
-            }
-            site.Update_time = DateTime.Now;
-
-            //将界面数据保存下来
             site.Protocol_type = GetProtocolType(ProtocolType);
             site.Site_address = SiteAddress;
-            site.Server_port = Port;
-            if (SiteName == null|| SiteName.Equals(""))
+            try
+            {
+                site.Server_port = int.Parse(Port);
+            }
+            catch (Exception)
+            {
+                site.Server_port = 0;
+            }
+            if (SiteName == null || SiteName.Equals(""))
             {
                 site.Site_name = SiteAddress;
             }
@@ -365,32 +494,22 @@ namespace ServerMonitor.ViewModels
             {
                 site.Site_name = SiteName;
             }
-            if (site.Protocol_type.Equals("SSH")|| site.Protocol_type.Equals("FTP"))
+            if (site.Protocol_type.Equals("SSH") || site.Protocol_type.Equals("FTP"))
             {
-                site.ProtocolIdentification = GetJson(Username, Password);
-            }
-            else if(site.Protocol_type.Equals("DNS"))
-            {
-                site.ProtocolIdentification = GetJson(RecordType, Lookup, ExpectedResults);
-            }
-
-            //数据库操作
-            if (siteId == -1)
-            {
-                if (DBHelper.InsertOneSite(site) == 1) 
+                if (NoAnonymous) //true 不匿名 用户请求
                 {
-                    Jump(); //返回原界面
+                    site.ProtocolIdentification = GetJson(Username, Password, "1");
+                }
+                else  //匿名
+                {
+                    site.ProtocolIdentification = GetJson("", "", "0");
                 }
             }
-            else
+            else if (site.Protocol_type.Equals("DNS"))
             {
-                if (DBHelper.UpdateSite(site) == 1)
-                {
-                    Jump();
-                }
+                site.Protocol_content = GetJson(RecordType, Lookup, ExpectedResults);
             }
         }
-
         /// <summary>
         /// 取消修改/添加 返回原界面
         /// </summary>
@@ -400,15 +519,50 @@ namespace ServerMonitor.ViewModels
         }
         #endregion
 
+        #region 异步辅助函数
+        /// <summary>
+        /// 最后判断，判断SiteAddress是否可以解析
+        /// </summary>
+        /// <returns>是否可以解析</returns>
+        public async Task<bool> CheckSite()
+        {
+            try
+            {
+                if (!IPAddress.TryParse(SiteAddress, out IPAddress reIP))
+                {
+                    IPAddress[] hostEntry = await Dns.GetHostAddressesAsync(SiteAddress);
+                }
+                else
+                {
+                    IPAddress.Parse(SiteAddress);
+                }
+            }
+            catch (Exception)
+            {
+                //不可解析 弹出对话框
+                IsEnabled = false;
+                string str = "Unable to parse the domain name you entered!!!!";  //弹出框文本
+                var messageBox = new Windows.UI.Popups.MessageDialog(str) { Title = "Warning" };
+                messageBox.Commands.Add(new Windows.UI.Popups.UICommand("OK", uicommand =>
+                {
+                }));
+                await messageBox.ShowAsync();  //弹出框显示
+                return false;
+            }
+            return true;
+        }
+        #endregion
+
         #region 辅助函数
         /// <summary>
-        /// OnNavigatedTo后调用 UI控件对象传递
+        /// OnNavigatedTo后调用 UI控件对象传递 界面元素可交互
         /// </summary>
         public void OnLoaded(ListView contactList,Grid grid)
         {
             rightFrame1 = grid;   //侧边栏
             this.contactList = contactList;   //侧边栏联系人列表
             rightFrame1.Visibility = Visibility.Collapsed;  //关闭侧边栏
+            IsEnabled = (CheckDomain(SiteAddress) && CheckPort(Port));  //初始判断 Sava是否可用
         }
 
         /// <summary>
@@ -438,40 +592,42 @@ namespace ServerMonitor.ViewModels
                     DiePort = false;
                     NeedUser = false;
                     NeedRecord = false;
+                    Port = null;
                     break;
                 case 1:     //SOCKET
                     LivePort = true;
                     DiePort = false;
                     NeedUser = false;
                     NeedRecord = false;
+                    Port = null;
                     break;
                 case 2:    //SSH
                     LivePort = false;
                     DiePort = true;
                     NeedUser = true;
                     NeedRecord = false;
-                    Port = 22;
+                    Port = "22";
                     break;
                 case 3:   //FTP
                     LivePort = false;
                     DiePort = true;
                     NeedUser = true;
                     NeedRecord = false;
-                    Port = 21;
+                    Port = "21";
                     break;
                 case 4:    //DNS
                     LivePort = false;
                     DiePort = true;
                     NeedUser = false;
                     NeedRecord = true;
-                    Port = 53;
+                    Port = "53";
                     break;
                 case 5:    //SMTP
-                    LivePort = false;
-                    DiePort = true;
+                    LivePort = true;
+                    DiePort = false;
                     NeedUser = false;
                     NeedRecord = false;
-                    Port = 25;
+                    Port = "25";
                     break;
                 default:
                     break;
@@ -488,25 +644,26 @@ namespace ServerMonitor.ViewModels
             ProtocolType = GetProtocolType(site.Protocol_type);
             SiteAddress = site.Site_address;
             SiteName = site.Site_name;
-            Port = site.Server_port;
+            Port = site.Server_port+"";
             
             if (ProtocolType == 2 || ProtocolType == 3)
             {
                 JObject js = (JObject)JsonConvert.DeserializeObject(site.ProtocolIdentification);
-                Username = js["useaname"].ToString();//用户名
-                Password = js["password"].ToString();//用户名
+                if (js["type"].ToString().Equals("1"))  //用户请求
+                {
+                    Username = js["username"].ToString();//用户名
+                    Password = js["password"].ToString();//用户名
+                    NoAnonymous = true;
+                }
+                else
+                {
+                    NoAnonymous = false;
+                }
             }
             else if(ProtocolType == 4)
             {
-                JObject js = (JObject)JsonConvert.DeserializeObject(site.ProtocolIdentification);
-                try
-                {
-                    RecordType = int.Parse(js["recordType"].ToString());
-                }
-                catch (Exception)
-                {
-                    RecordType = 0;//出错 默认选第一个
-                }
+                JObject js = (JObject)JsonConvert.DeserializeObject(site.Protocol_content);
+                RecordType = GetRecordType(js["recordType"].ToString());
                 Lookup = js["lookup"].ToString();
                 ExpectedResults = js["expectedResults"].ToString();
             }
@@ -520,7 +677,7 @@ namespace ServerMonitor.ViewModels
         private bool CheckDomain(string domain)  //可测
         {
             //非空判断 正则验证
-            if ("".Equals(domain))
+            if ("".Equals(domain) || domain == null)
             {
                 return false;
             }
@@ -528,21 +685,20 @@ namespace ServerMonitor.ViewModels
             {
                 try
                 {
-                    Regex reg = new Regex(@"^((25[0-5])|(2[0-4]\d)|(1\d\d)|([1-9]\d)|\d)(\.((25[0-5])|(2[0-4]\d)|(1\d\d)|([1-9]\d)|\d)){3}$");
+                    //ip的正则表达式
+                    Regex regIP = new Regex(@"^((25[0-5]|2[0-4]\d|((1\d{2})|([1-9]?\d)))\.){3}(25[0-5]|2[0-4]\d|((1\d{2})|([1-9]?\d)))$");
+                    Boolean _ipcheck = regIP.IsMatch(domain);
+
+                    //域名的正则表达式
+                    Regex reg = new Regex(@"^[a-zA-Z0-9][-a-zA-Z0-9]{0,62}(\.[a-zA-Z0-9][-a-zA-Z0-9]{0,62})+\.?$");
                     Boolean _domaincheck = reg.IsMatch(domain);
-                    //Boolean _ipcheck = Regex.IsMatch(domain, "^(1\\d{2}|2[0-4]\\d|25[0-5]|[1-9]\\d|[1-9])\\."
-                    //                        + "(1\\d{2}|2[0-4]\\d|25[0-5]|[1-9]\\d|\\d)\\."
-                    //                        + "(1\\d{2}|2[0-4]\\d|25[0-5]|[1-9]\\d|\\d)\\."
-                    //                        + "(1\\d{2}|2[0-4]\\d|25[0-5]|[1-9]\\d|\\d)$");//是ip
-                    //Regex rg = new Regex("^[\u4e00-\u9fa5]+$");//是中文
-                    //Boolean _domaincheck = rg.IsMatch(domain);
-                    if (_domaincheck)
+                    if (_ipcheck || _domaincheck)
                     {
-                        return false;
+                        return true;
                     }
                     else
                     {
-                        return true;
+                        return false;
                     }
                 }
                 catch
@@ -553,16 +709,48 @@ namespace ServerMonitor.ViewModels
         }
 
         /// <summary>
+        /// 检验站点端口是否合法
+        /// </summary>
+        /// <param name="port">站点端口</param>
+        /// <returns>是否合法</returns>
+        private bool CheckPort(string port)
+        {
+            if (port == null)
+            {
+                return false;
+            }
+            Regex regPort = new Regex(@"^[1-9][0-9]{0,5}$");
+            Boolean check = regPort.IsMatch(port);
+            if (check)
+            {
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
         /// 将用户信息变成Json数据
         /// </summary>
         /// <param name="username">用户名</param>
         /// <param name="password">密码</param>
         /// <returns>Json数据字符串</returns>
-        private string GetJson(string username,string password)
+        private string GetJson(string username,string password,string type)
         {
+            if (username == null)
+            {
+                username = "";
+            }
+            if (password == null)
+            {
+                password = "";
+            }
             Dictionary<string, string> protocolIdentification = new Dictionary<string, string>();
-            protocolIdentification.Add("useaname", Username);
+            protocolIdentification.Add("username", Username);
             protocolIdentification.Add("password", Password);
+            protocolIdentification.Add("type", type);
             return JsonConvert.SerializeObject(protocolIdentification);
         }
         /// <summary>
@@ -704,6 +892,24 @@ namespace ServerMonitor.ViewModels
             if (page == 2)
             {
                 NavigationService.Navigate(typeof(Views.AllServer));
+            }
+        }
+
+        /// <summary>
+        /// 在Edit时，vs填充数据
+        /// </summary>
+        private void SetVS()
+        {
+            var contactS = ContactSiteDAOImpl.Instance.GetConnectsBySiteId(siteId);
+            for (int i = 0; i < contactS.Count; i++)  //vs填充数据
+            {
+                var q = (from t in Contacts
+                        where t.Id == contactS[i].ContactId
+                        select t).ToList().Count;
+                if (q > 0)
+                {
+                    vs[contactS[i].ContactId] = true;
+                }
             }
         }
         #endregion

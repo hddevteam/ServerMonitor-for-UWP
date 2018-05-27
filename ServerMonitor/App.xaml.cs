@@ -15,6 +15,14 @@ using System.Net;
 using System.Net.Sockets;
 using System.Collections.Generic;
 using ServerMonitor.Models;
+using ServerMonitor.Util;
+using ServerMonitor.SiteDb;
+using ServerMonitor.ViewModels;
+using ServerMonitor.Services.RequestServices;
+using ServerMonitor.ViewModels.BLL;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using ServerMonitor.LogDb;
 
 namespace ServerMonitor
 {
@@ -24,6 +32,8 @@ namespace ServerMonitor
     [Bindable]
     sealed partial class App : BootStrapper
     {
+        public MainPageViewModel ViewModel { get; private set; }
+
         public App()
         {
             InitializeComponent();
@@ -61,7 +71,9 @@ namespace ServerMonitor
             XElement root = document.Root;
             // 加载数据库名称
             XElement dbName = root.Element("DBFilename");
-            DBHelper.InitDB(dbName.Value);
+            //DBHelper.InitDB(dbName.Value);
+            DBHelper.SetDBFilename(dbName.Value);
+            DataBaseControlImpl.Instance.InitDB(dbName.Value);
             #endregion
             await NavigationService.NavigateAsync(typeof(Views.MainPage));
         }
@@ -80,87 +92,105 @@ namespace ServerMonitor
 
 		private async void BackGroundRequestTask(IBackgroundTaskInstance taskInstance)
 		{
-			var _sitelist = DBHelper.GetAllSite();
-			var len = _sitelist.Count;//使用foreach会出现不在期望中的异常
-
+            
+            MessageRemind toast = new MessageRemind();//初始化消息提醒
+			var sitelist = DBHelper.GetAllSite();
+			var len = sitelist.Count;//使用foreach会出现不在期望中的异常
 			SiteModel _presite = new SiteModel();
 			_presite = DBHelper.GetSiteById(4);//这里是指定了precheck的id为4
-			var _precolor = _presite.Last_request_result;//如果percheck为错误 就不进行请求了
-			if (_precolor != 0)
-			{
-				for (int i = 0; i < len; i++)
-				{
-					//对所有站点进行请求
-					var item = _sitelist[i];
-					var _siteid = item.Id;
-					var _sitetype = item.Is_server;
-					var _siteprotocol = item.Protocol_type;
-					var _address = item.Site_address;
-					if (_sitetype == true)
-					{
-						//如果是服务器 需要发起ICMP请求 测试连通性
-						string url = _address;
-						IPAddress reIP;
-						//var debug = IPAddress.Parse(url);
-						//var test = IPAddress.TryParse(url, out reIP);
-						if (!IPAddress.TryParse(url, out reIP))
-						{
-							//如果输入的不是ip地址               
-							//通过域名解析ip地址
-							url = url.Substring(url.IndexOf('w'));//网址截取从以第一w
-							IPAddress[] hostEntry = await Dns.GetHostAddressesAsync(url);
-							for (int m = 0; m < hostEntry.Length; m++)
-							{
-								if (hostEntry[m].AddressFamily == AddressFamily.InterNetwork)
-								{
-									reIP = hostEntry[m];
-									break;
-								}
-							}
-						}
-						Dictionary<string, string> backData = new Dictionary<string, string>();
-
-						backData = Request.IcmpRequest(reIP);
-						SiteModel upSite = new SiteModel();
-						upSite = DBHelper.GetSiteById(item.Id);
-						var color = DataHelper.GetColor(backData);
-						var dictionary = backData;
-						var time = DataHelper.GetTime(backData);
-
-						try
-						{
-							upSite.Last_request_result = int.Parse(color);
-							upSite.Request_interval = int.Parse(time);
-							DBHelper.UpdateSite(upSite);
-						}
-						catch { }
-					}
-					else
-					{
-						//不是服务器
-						if (Convert.ToBoolean(string.Compare("_siteprotocol", "HTTPS", true)) || Convert.ToBoolean(string.Compare("_siteprotocol", "HTTP", true)))
-						{
-							//需要发起HTTP请求
-							//需要域名传入
-							//发起http请求示例，传入网址，返回状态码和请求时间
-							string reback = await Request.HttpRequest(_address);
-							var color = DataHelper.GetHttpColor(reback);
-							var time = DataHelper.GetHttpTime(reback);
-							var status = DataHelper.GetHttpStatus(reback);
-							SiteModel upSite = new SiteModel();
-							upSite = DBHelper.GetSiteById(item.Id);
-							try
-							{
-								upSite.Last_request_result = int.Parse(color);
-								upSite.Status_code = status;
-								upSite.Request_interval = int.Parse(time);
-								DBHelper.UpdateSite(upSite);
-							}
-							catch { }
-						}
-					}
-				}
-			}
+			var _precolor = _presite.Is_success;//如果percheck为错误 就不进行请求了
+            // 引入封装的工具类  --xb
+            SiteDetailUtilImpl util = new SiteDetailUtilImpl();
+            if (_precolor != 0)
+            {
+                //遍历sitelist 根据协议进行请求
+                for (int i = 0; i < len; i++)
+                {
+                    // 获取站点对象   --xb
+                    SiteModel siteElement =sitelist[i];
+                    // 创建用于记录此次请求的Log对象   --xb
+                    LogModel log = null;
+                    if (!siteElement.Is_Monitor)
+                    {
+                        continue;
+                    }
+                    IPAddress _siteAddress_redress = await util.GetIPAddressAsync(siteElement.Site_address);
+                    switch (siteElement.Protocol_type)//根据协议请求站点
+                    {
+                        // HTTP/HTTPS协议请求   --xb
+                        // 目前HTTP与HTTPS没有做协议请求上的区分  --xb
+                        case "HTTPS":
+                        case "HTTP":
+                            try
+                            {
+                                // 发起HTTP请求，生成请求记录并更新站点信息  --xb
+                                log = await util.RequestHTTPSite(siteElement, HTTPRequest.Instance);
+                            }
+                            catch (Exception ex)
+                            {
+                                DBHelper.InsertErrorLog(ex);
+                                log = null;
+                            }
+                            break;
+                        // DNS协议请求   --xb
+                        case "DNS":
+                            // 发起DNS请求，生成请求记录并更新站点信息  --xb
+                            log = await util.AccessDNSServer(siteElement, DNSRequest.Instance);
+                            break;
+                        // ICMP协议请求   --xb
+                        case "ICMP":
+                            ICMPRequest icmp = new ICMPRequest(_siteAddress_redress);
+                            // 发起ICMP请求，生成请求记录并更新站点信息  --xb
+                            log = await util.ConnectToServerWithICMP(siteElement, icmp);
+                            break;
+                        // FTP协议请求   --xb
+                        case "FTP":
+                            // 发起FTP请求，生成请求记录并更新站点信息  --xb
+                            log = await util.AccessFTPServer(siteElement, FTPRequest.Instance);
+                            break;
+                        // SMTP协议请求   --xb
+                        case "SMTP":
+                            // 发起SMTP请求，生成请求记录并更新站点信息  --xb
+                            SMTPRequest _smtpRequest = new SMTPRequest(siteElement.Site_address, siteElement.Server_port);
+                            log = await util.AccessSMTPServer(siteElement, _smtpRequest);
+                            break;
+                        // 补充之前欠缺的Socket服务器请求   --xb
+                        case "SOCKET":
+                            // 初始化Socket请求对象
+                            SocketRequest _socketRequest = new SocketRequest
+                            {
+                                TargetEndPoint = new IPEndPoint(_siteAddress_redress, siteElement.Server_port)
+                            };
+                            // 请求指定终端，并生成对应的请求记录，最后更新站点信息
+                            log = await util.ConnectToServerWithSocket(siteElement, _socketRequest);
+                            break;
+                        // 补充之前欠缺的SSH服务器请求   --xb
+                        case "SSH":
+                            log = await util.AccessSSHServer(siteElement, new SSHRequest(siteElement.Site_address, SshLoginType.Anonymous));
+                            break;
+                        default:
+                            break;
+                    }
+                    if (null != log)
+                    {
+                        // 将请求的记录插入数据库  --xb
+                        LogDaoImpl logDao = new LogDaoImpl();
+                        logDao.InsertOneLog(log);
+                        // 如果请求失败，提醒用户  --xb
+                        if (log.Is_error)
+                        {
+                            // 消息提醒  --xb
+                            toast.ShowToast(siteElement);
+                        }
+                    }
+                    // 说明此次请求处于异常状态，记录进数据库中
+                    else
+                    {
+                        DBHelper.InsertErrorLog(new Exception("Insert Log failed!Beacuse log to insert is null"));
+                    }
+                }
+            }
+			
 		}
 	}
 }
