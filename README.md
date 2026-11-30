@@ -55,6 +55,14 @@ Monitor web sites based on the domain name / IP address, support HTTP / HTTPS pr
 
 &copy;HDDevTeam
 
+---
 
+## More from HD Dev Team
 
+We also build tools for related everyday workflows:
 
+- [DisplayPreset](https://displayset.github.io/)
+- [Smart Photo Sync](https://hddevteam.github.io/pentaxPhotoSync81/)
+- [AlwaysOn AI](https://beiwen-app.github.io/)
+
+👉 [Browse all products, open-source projects, and extensions by platform](https://hddevteam.github.io/en/)
